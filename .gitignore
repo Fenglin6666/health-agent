@@ -1,0 +1,24 @@
+# 构建产物
+target/
+*.class
+*.jar
+node_modules/
+dist/
+.vite/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# IDE
+.idea/
+.vscode/
+*.iml
+
+# 本地
+.env
+*.log
+.tmp/
+.DS_Store
+Thumbs.db
