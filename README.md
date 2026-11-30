@@ -240,6 +240,27 @@ curl -X POST "localhost:8080/api/v1/evaluation/sample?n=100" # L2 抽样
 
 ---
 
+## 分支与 PR
+
+主仓库在 Gitee（企业版，私有）。`main` 是生产分支，只接受 PR 合入；`develop` 是开发分支，日常提交都落这里。
+
+| 场景 | 从哪切 | PR 到哪 | 合并后 |
+|---|---|---|---|
+| 日常功能 / 修 bug | `develop` | `develop` | 删掉工作分支 |
+| hotfix（线上问题） | `main` | `main` | 反向合回 `develop` |
+| 发版 / 里程碑 | `develop` | `main` | 不动 `develop` |
+
+```bash
+git switch -c feat/xxx develop    # 切工作分支
+# ... 改完、跑完 L0 ...
+git push -u origin feat/xxx       # 推上去
+# 到 Gitee 提 PR → 合并 → 删分支
+```
+
+**不直接推 `main`，包括 hotfix。** 规程见 `.agents/rules/roles.md`。
+
+---
+
 ## 文档
 
 这个项目是**用一套五阶段流程跑出来的**，文档不是事后补的：
