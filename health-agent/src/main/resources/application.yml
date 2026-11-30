@@ -73,7 +73,7 @@ knowledge:
 
 # 评测数据集路径（相对启动目录）。只是开发期工具，生产不需要它。
 ha-eval:
-  dataset: ${HA_EVAL_DATASET:docs/test-data/medical-agent-5000-questions.csv}
+  dataset: ${HA_EVAL_DATASET:eval/data/medical-agent-5000-questions.csv}
 
 # 路由没有可调阈值：规则只做域外过滤（词表在 configs/rules/off_topic.yaml），
 # 业务意图全部由 Manager 判断。没有阈值，就没有"调阈值来提准确率"这条歪路。
