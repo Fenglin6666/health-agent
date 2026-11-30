@@ -77,16 +77,19 @@ public class ExecuteAgents {
      */
     @PostConstruct
     void verifyPrompts() {
+        // 1. 注册表里每个 target 都要能加载到提示词，缺一个就启动失败
         for (String target : TOOLS.keySet()) {
             String path = promptPath(target);
             try {
                 prompts.load(path);
             } catch (IllegalStateException e) {
+                // 2. 不退回通用 prompt：配置错误降级成"能跑但答错"，比启动失败危险得多
                 throw new IllegalStateException(
                         "agent '" + target + "' 缺少提示词 " + path
                                 + "。加 agent 必须同时加 prompt，不允许运行时兜底。", e);
             }
         }
+        // 3. 全过了才打这行，看到它就说明五个 agent 都齐了
         log.info("agent 注册表就绪：{}", TOOLS.keySet());
     }
 
@@ -106,15 +109,21 @@ public class ExecuteAgents {
 
     /** 带流式出口：回答边生成边交给调用方写 SSE。 */
     public KernelResult run(String target, Session session, String digest, Consumer<String> onToken) {
+        // 1. 按 target 取工具、模型、提示词，拼成一份内核配置
         AgentConfig config = configFor(target, session, digest);
+        // 2. 先记下持有者，中途失败时前端仍能知道停在哪
         session.activeAgent(target);
+        // 3. 交给内核跑，token 直接流出去
         return kernel.run(config, session, onToken);
     }
 
     /** 带预算与步骤回调。编排层用它，预算跨 agent 共享。参数收成对象——这里本来有六个。 */
     public KernelResult run(String target, RunInput input) {
+        // 1. 配置只跟 target 和本轮上下文有关，与预算无关
         AgentConfig config = configFor(target, input.session(), input.digest());
+        // 2. 记下持有者，交接链靠它续上
         input.session().activeAgent(target);
+        // 3. 预算和监听器由编排层传入，内核只负责花
         return kernel.run(config, input.session(), input.onToken(), input.budget(), input.listener());
     }
 
@@ -123,6 +132,7 @@ public class ExecuteAgents {
                            RunBudget budget, KernelListener listener) {}
 
     private AgentConfig configFor(String target, Session session, String digest) {
+        // 1. 先查注册表，查不到就抛——不猜、不兜底
         List<String> tools = TOOLS.get(target);
         if (tools == null) {
             // 不猜、不兜底：Manager 吐了不在表里的 target，给任何默认能力都会把错误变成一次看起来正常的回答
@@ -130,8 +140,9 @@ public class ExecuteAgents {
                     "未知 target '" + target + "'，可用的有 " + TOOLS.keySet()
                             + "。检查 Manager 的路由输出与 TOOLS 是否一致。");
         }
-        // 路由是分类任务用快模型，执行用强模型
+        // 2. 路由是分类任务用快模型，执行用强模型
         String chosen = "manager".equals(target) ? managerModel : model;
+        // 3. 提示词填参数、步数上限、时间护栏一起带上
         return AgentConfig.of(target, fillPrompt(target, session, digest), chosen)
                 .withTools(tools)
                 // 单轮任务的步数上限，不是会话轮次——会话不限轮次，这里限的是一次输入内部的循环
@@ -187,11 +198,13 @@ public class ExecuteAgents {
 
     /** 把会话里的坐标渲染成 prompt 片段。用户设过一次就不该再问第二遍。 */
     private static String formatLocation(Session session) {
+        // 1. 两个坐标缺一不可，只有一个也用不了
         Object lat = session.attributes().get("lat");
         Object lng = session.attributes().get("lng");
         if (lat == null || lng == null) {
             return "";
         }
+        // 2. 坐标系要写明，否则模型可能按 WGS-84 理解，偏出去几百米
         return "纬度 " + lat + "，经度 " + lng + "（高德坐标系 GCJ-02）。可直接查询附近地点。";
     }
 }

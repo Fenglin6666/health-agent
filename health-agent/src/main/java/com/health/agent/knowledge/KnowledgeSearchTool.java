@@ -43,6 +43,7 @@ public class KnowledgeSearchTool implements Tool {
 
     @Override
     public String check(Map<String, Object> args) {
+        // 1. 只校验必填的 query，缺字段和空串都拦下
         Object query = args.get("query");
         if (query == null || String.valueOf(query).isBlank()) {
             return "query 不能为空";
@@ -52,10 +53,12 @@ public class KnowledgeSearchTool implements Tool {
 
     @Override
     public ToolResult execute(Map<String, Object> args) {
+        // 1. 先记开始时间，检索耗时要回给内核做统计
         long t0 = System.currentTimeMillis();
         String query = String.valueOf(args.get("query"));
         int topK = args.get("top_k") instanceof Number n ? Math.min(5, Math.max(1, n.intValue())) : 3;
 
+        // 2. 查知识库，空结果要明确告诉模型没依据，别让它编
         List<KnowledgeClient.Hit> hits = client.search(query, topK);
         long elapsed = System.currentTimeMillis() - t0;
 
@@ -63,6 +66,7 @@ public class KnowledgeSearchTool implements Tool {
             return ToolResult.ok(name(), "（未检索到相关资料，请如实说明没有依据，不要编造）", elapsed);
         }
 
+        // 3. 逐条渲染成带编号和出处的片段，模型引用时要能对上号
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < hits.size(); i++) {
             var h = hits.get(i);
@@ -83,9 +87,11 @@ public class KnowledgeSearchTool implements Tool {
      * 这个字段只能来自知识库。处方药推荐时要据此加"需医师处方"。
      */
     private static String drugLabel(Boolean otc) {
+        // 1. 没标注就什么都不加，不替知识库猜是处方还是非处方
         if (otc == null) {
             return "";
         }
+        // 2. 处方药必须带"需医师处方"，标错用户会当成能自己买
         return otc ? " ｜非处方药（OTC）"
                 : " ｜处方药（Rx，推荐时须注明需医师处方）";
     }

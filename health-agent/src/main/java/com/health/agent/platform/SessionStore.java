@@ -41,17 +41,20 @@ public class SessionStore {
     }
 
     public Session create(String userId, String tenantId) {
+        // 1. 生成 id 并建会话，userId 缺省按 local 兜底，避免匿名会话互相串
         String id = "s_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
         Session session = new Session(id, userId == null || userId.isBlank() ? "local" : userId, tenantId);
+        // 2. 挂上持久化出口，之后每条消息都会自动落库
         session.attachSink(repo::appendMessage);
-        // 工具通过 _owner 拿到用户归属（health_record 查档案要用），
-        // 不让模型填——它不知道，只会编。
+        // 3. 工具通过 _owner 拿到用户归属，不让模型填——它不知道，只会编
         session.put("owner", session.scopedUserId());
+        // 4. 落库失败不阻断本轮，内存副本照常可用
         try {
             repo.create(session);
         } catch (RuntimeException e) {
             log.warn("create session failed id={}: {}", id, e.getMessage());
         }
+        // 5. 进缓存并顺手清掉空闲超时的旧会话
         cache.put(id, session);
         lastAccess.put(id, Instant.now());
         evictIdle();
@@ -67,11 +70,13 @@ public class SessionStore {
     }
 
     public Optional<Session> find(String id) {
+        // 1. 缓存命中就直接用，并刷新空闲计时，避免热会话被淘汰
         Session cached = cache.get(id);
         if (cached != null) {
             lastAccess.put(id, Instant.now());
             return Optional.of(cached);
         }
+        // 2. 缓存没有就回库恢复，恢复后同样要挂 sink、补 owner 再放回缓存
         Optional<Session> loaded = repo.load(id);
         loaded.ifPresent(s -> {
             s.attachSink(repo::appendMessage);
@@ -84,6 +89,7 @@ public class SessionStore {
 
     /** 把"当前持有控制权的 agent"写回库。交接后立刻调用，下一轮从这里开始。 */
     public void updateActiveAgent(Session session) {
+        // 1. 写回失败只记日志：这一轮已能正常回答，只是下次可能从旧 agent 开始
         try {
             repo.updateActiveAgent(session.id(), session.activeAgent());
         } catch (RuntimeException e) {
@@ -99,11 +105,14 @@ public class SessionStore {
      * @return 会话摘要列表
      */
     public List<SessionSummary> list(String tenantId, String userId, int limit) {
+        // 1. 条数夹在 1~50，防止调用方传 0 或超大值拖垮查询
         int n = Math.max(1, Math.min(limit, 50));
+        // 2. 以库为准，库里有数据就直接返回
         List<SessionSummary> rows = repo.listByOwner(tenantId, userId, n);
         if (!rows.isEmpty()) {
             return rows;
         }
+        // 3. 库里没有才退回内存缓存兜底，按最后访问时间倒序取最近 n 条
         return cache.values().stream()
                 .filter(s -> s.tenantId().equals(tenantId) && s.userId().equals(userId))
                 // 和 SQL 口径一致：没有消息的会话不是一次对话
@@ -128,7 +137,9 @@ public class SessionStore {
     }
 
     private void evictIdle() {
+        // 1. 算出空闲淘汰的时间线，早于它的会话视为冷数据
         Instant cutoff = Instant.now().minus(IDLE_TTL);
+        // 2. 两张表一起删：先原子摘掉访问记录，摘成功才删缓存，避免并发下删错或漏删
         lastAccess.forEach((id, seen) -> {
             if (seen.isBefore(cutoff) && lastAccess.remove(id, seen)) {
                 cache.remove(id);

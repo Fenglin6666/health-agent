@@ -36,6 +36,7 @@ public class Session {
     }
 
     public Session(String id, String userId, String tenantId) {
+        // 1. 三个字段直接落，tenantId 缺省时兜底成默认租户
         this.id = id;
         this.userId = userId;
         this.tenantId = tenantId == null || tenantId.isBlank() ? DEFAULT_TENANT : tenantId;
@@ -78,7 +79,9 @@ public class Session {
     /** 最近 n 条消息，用于组装上下文时控制 token。 */
     public List<Message> recent(int n) {
         synchronized (messages) {
+            // 1. 算出起点，n 超过总数就从 0 开始
             int from = Math.max(0, messages.size() - n);
+            // 2. 截取这段返回副本，避免外部改到内部列表
             return List.copyOf(messages.subList(from, messages.size()));
         }
     }
@@ -104,10 +107,12 @@ public class Session {
      * 从存储恢复历史；只在反序列化时调用，正常流程别用——会绕过 MessageSink，历史写不进库。
      */
     public void restore(List<Message> history, int lastSeq) {
+        // 1. 清空后用传入历史整体替换，恢复的是只读快照
         synchronized (messages) {
             messages.clear();
             messages.addAll(history);
         }
+        // 2. 序号和轮次一并回填，否则恢复后序号会从 0 重来撞唯一键
         seq.set(lastSeq);
         turns.set((int) history.stream().filter(m -> m.role() == Message.Role.USER).count());
     }
@@ -126,8 +131,10 @@ public class Session {
     }
 
     private void append(Message message) {
+        // 1. 占下一个序号并加入内存历史
         int next = seq.incrementAndGet();
         messages.add(message);
+        // 2. 通过 sink 落库，序号用刚占的 next 保证内存与库一致
         sink.append(id, turns.get(), next, message);
     }
 

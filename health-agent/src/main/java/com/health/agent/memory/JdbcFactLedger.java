@@ -34,8 +34,10 @@ public class JdbcFactLedger implements FactLedger {
     public Entry append(String owner, FactType type, String key, String value,
                         double confidence, String evidence, String recordedBy) {
         return tx.execute(status -> {
+            // 1. 取旧投影，记下版本号好指向前一条
             Optional<Value> previous = current(owner, type, key);
 
+            // 2. 先写账本拿回自增 id——账本是唯一事实来源
             KeyHolder keys = new GeneratedKeyHolder();
             PreparedStatementCreator insert = con -> {
                 PreparedStatement ps = con.prepareStatement("""
@@ -55,8 +57,7 @@ public class JdbcFactLedger implements FactLedger {
             jdbc.update(insert, keys);
             long id = keys.getKey() == null ? 0L : keys.getKey().longValue();
 
-            // 投影用 upsert：MySQL 的 ON DUPLICATE KEY UPDATE 在这里比"先查再写"少一次往返，
-            // 也避免并发下两个写入都以为自己是第一条。
+            // 3. 投影用 upsert 覆盖：少一次往返，也避免并发下两个写入都以为自己是第一条
             jdbc.update("""
                             INSERT INTO fact_current (owner, fact_key, fact_type, fact_value, ledger_id)
                             VALUES (?, ?, ?, ?, ?)
@@ -67,6 +68,7 @@ public class JdbcFactLedger implements FactLedger {
                             """,
                     owner, key, type.name(), value, id);
 
+            // 4. 返回刚写入的记录
             return new Entry(id, owner, type, key, value, confidence, evidence,
                     previous.map(Value::version).orElse(null), Instant.now(), recordedBy);
         });
@@ -113,6 +115,7 @@ public class JdbcFactLedger implements FactLedger {
 
     @Override
     public Map<FactType, List<Value>> snapshot(String owner) {
+        // 1. 查投影并按类型分桶，一次 SQL 拿全量
         Map<FactType, List<Value>> out = new EnumMap<>(FactType.class);
         jdbc.query("""
                         SELECT fact_type, fact_key, fact_value, ledger_id, updated_at
@@ -128,6 +131,7 @@ public class JdbcFactLedger implements FactLedger {
                             toInstant(rs.getTimestamp("updated_at"))));
                 },
                 owner);
+        // 2. 返回当前快照
         return out;
     }
 
@@ -201,6 +205,7 @@ public class JdbcFactLedger implements FactLedger {
 
     /** 账本 + 投影的一致性检查，dreaming 定期跑。 */
     public Map<String, String> verify() {
+        // 1. 联表比对投影和账本最新值，不一致的记进漂移表
         Map<String, String> drift = new LinkedHashMap<>();
         jdbc.query("""
                         SELECT c.owner, c.fact_key, c.fact_value, l.fact_value AS latest
@@ -218,6 +223,7 @@ public class JdbcFactLedger implements FactLedger {
                                 "projected=" + projected + " latest=" + latest);
                     }
                 });
+        // 2. 返回漂移项，空表就说明一致
         return drift;
     }
 }

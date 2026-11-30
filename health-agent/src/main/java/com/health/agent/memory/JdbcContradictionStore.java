@@ -22,6 +22,7 @@ public class JdbcContradictionStore implements ContradictionStore {
 
     @Override
     public Contradiction save(Contradiction c) {
+        // 1. 插一条矛盾记录并拿回自增 id，值太长就截断防止撑爆列
         KeyHolder keys = new GeneratedKeyHolder();
         PreparedStatementCreator insert = con -> {
             PreparedStatement ps = con.prepareStatement("""
@@ -40,8 +41,10 @@ public class JdbcContradictionStore implements ContradictionStore {
             ps.setString(9, c.status().name());
             return ps;
         };
+        // 2. 执行插入并回填 id
         jdbc.update(insert, keys);
         long id = keys.getKey() == null ? 0L : keys.getKey().longValue();
+        // 3. 返回带 id 的记录
         return c.withId(id);
     }
 

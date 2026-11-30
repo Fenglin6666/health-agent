@@ -23,6 +23,7 @@ public class EvalRepository {
 
     /** 开一次跑批，返回 runId。 */
     public long startRun(String setName, String snapshot, Long baselineId) {
+        // 1. 用 KeyHolder 接自增主键，insert 完要拿到 runId
         KeyHolder kh = new GeneratedKeyHolder();
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement(
@@ -37,6 +38,7 @@ public class EvalRepository {
             }
             return ps;
         }, kh);
+        // 2. 主键回填后返回，后续结果都挂在这个 id 下
         return kh.getKey().longValue();
     }
 
@@ -66,8 +68,10 @@ public class EvalRepository {
      * <p>只看"这次 96%"没有意义，要看"比上次多了哪 3 例失败"——所以 diff 是跑批的核心产出。
      */
     public Diff diff(long runId, long baselineId) {
+        // 1. 两次跑批的失败清单都拉出来，逐例比而不是只比总数
         List<String> nowFailed = failedCases(runId);
         List<String> beforeFailed = failedCases(baselineId);
+        // 2. 新增失败算回归，消失的算修复，两边数量一起带回
         List<String> regressed = nowFailed.stream().filter(c -> !beforeFailed.contains(c)).toList();
         List<String> fixed = beforeFailed.stream().filter(c -> !nowFailed.contains(c)).toList();
         return new Diff(regressed, fixed, nowFailed.size(), beforeFailed.size());

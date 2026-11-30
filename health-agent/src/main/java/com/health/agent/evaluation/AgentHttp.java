@@ -37,17 +37,20 @@ final class AgentHttp {
     }
 
     String createSession(String baseUrl) throws Exception {
+        // 1. 建评测专用会话，userId 固定成 eval 便于和服务端数据区分
         HttpRequest req = HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/sessions"))
                 .header("Content-Type", "application/json")
                 .timeout(Duration.ofSeconds(10))
                 .POST(HttpRequest.BodyPublishers.ofString("{\"userId\":\"eval\"}"))
                 .build();
+        // 2. 发出后只取 session_id，其余字段评测用不上
         HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
         return mapper.readTree(resp.body()).path("session_id").asText();
     }
 
     /** 发一条消息并等这一轮彻底结束（读完 SSE）。 */
     void send(String baseUrl, String sid, String text) throws Exception {
+        // 1. 把问题包成消息请求，超时给足，模型回答慢
         String body = mapper.writeValueAsString(Map.of("text", text));
         HttpRequest req = HttpRequest.newBuilder(
                         URI.create(baseUrl + "/api/v1/sessions/" + sid + "/messages"))
@@ -55,14 +58,15 @@ final class AgentHttp {
                 .timeout(Duration.ofSeconds(120))
                 .POST(HttpRequest.BodyPublishers.ofString(body))
                 .build();
+        // 2. 必须读完 SSE，读一半服务端不写 turn_end，timeline 会永远停在 running
         HttpResponse<InputStream> resp = http.send(req, HttpResponse.BodyHandlers.ofInputStream());
         try (InputStream in = resp.body()) {
-            // 必须读完 SSE，读一半就关服务端不写 turn_end，timeline 会永远停在 running。
             in.readAllBytes();
         }
     }
 
     TurnDetail fetch(String baseUrl, String sid) throws Exception {
+        // 1. 拉 timeline，空或没有轮次就返回空结果，不抛
         HttpRequest req = HttpRequest.newBuilder(
                         URI.create(baseUrl + "/api/v1/sessions/" + sid + "/timeline"))
                 .timeout(Duration.ofSeconds(30))
@@ -73,8 +77,10 @@ final class AgentHttp {
         if (!turns.isArray() || turns.isEmpty()) {
             return new TurnDetail(List.of(), "", "", 0, List.of());
         }
-        JsonNode last = turns.get(turns.size() - 1); // 取最后一轮，取错会把上一轮结果当成本轮。
+        // 2. 只看最后一轮，取错会把上一轮当成本轮
+        JsonNode last = turns.get(turns.size() - 1);
 
+        // 3. 抽出经过的能力、回答段与事件类型
         List<String> agents = new ArrayList<>();
         last.path("agents").forEach(n -> agents.add(n.asText()));
 
@@ -95,6 +101,7 @@ final class AgentHttp {
 
     /** 新建会话 → 发一句 → 取结果，最常用的组合。 */
     TurnDetail ask(String baseUrl, String text) throws Exception {
+        // 1. 三步串成一次完整问答，调用方只拿最后那一轮
         String sid = createSession(baseUrl);
         send(baseUrl, sid, text);
         return fetch(baseUrl, sid);

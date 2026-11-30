@@ -24,8 +24,10 @@ public class KernelConfig {
 
     @Bean
     public ToolRegistry toolRegistry(List<Tool> tools) {
+        // 1. 建注册表，把容器里所有 Tool Bean 一次性注册进去
         ToolRegistry registry = new ToolRegistry();
         tools.forEach(registry::register);
+        // 2. 返回装配好的注册表给内核用
         return registry;
     }
 

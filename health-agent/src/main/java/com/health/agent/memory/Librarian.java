@@ -58,11 +58,13 @@ public class Librarian {
     public void consolidateAsync(Session session) {
         Thread.ofVirtual().start(() -> {
             try {
+                // 1. 真跑一次抽取，写完才打日志
                 int n = consolidate(session);
                 if (n > 0) {
                     log.info("librarian: {} facts recorded for session {}", n, session.id());
                 }
             } catch (RuntimeException e) {
+                // 2. 整理失败不能影响已经返回给用户的回答
                 log.warn("librarian failed for session {}: {}", session.id(), e.getMessage());
             }
         });
@@ -70,18 +72,22 @@ public class Librarian {
 
     /** 同步整理，返回写入的条数。评测和手动触发用这个。 */
     public int consolidate(Session session) {
+        // 1. 对话太短不值得抽，省一次模型调用
         String transcript = buildTranscript(session);
         if (transcript.length() < MIN_TRANSCRIPT_CHARS) {
             return 0;
         }
 
+        // 2. 一次抽取同时要事实和习惯，提示词只读一次
         String system = prompts.load("prompts/librarian/extract.v1.md");
         String raw = llm.generate(LlmClient.LlmRequest.of(
                 model, system, List.of(Message.user(transcript))));
 
+        // 3. 习惯先写：它不查矛盾、直接覆盖，和事实互不影响
         JsonNode root = parseJson(raw);
         writeHabits(session, root.path("habits"));
 
+        // 4. 事实要逐条比矛盾再写，所以放在习惯之后
         JsonNode facts = root.path("facts");
         if (!facts.isArray()) {
             return 0;
@@ -92,11 +98,13 @@ public class Librarian {
                 written++;
             }
         }
+        // 5. 返回写入条数，调用方据此决定要不要打日志
         return written;
     }
 
     /** 写一条事实。先检测矛盾再写——写完再比就分不清哪条是旧的。返回是否写入。 */
     private boolean recordFact(Session session, JsonNode f) {
+        // 1. 类型、key、置信度缺一不可，低于 0.6 的一律丢
         FactType type = parseType(f.path("type").asText(""));
         String key = f.path("key").asText("").trim();
         double confidence = f.path("confidence").asDouble(0.0);
@@ -105,6 +113,7 @@ public class Librarian {
         }
         String value = f.path("value").asText(key);
 
+        // 2. 先查矛盾再写，写完再比就分不清哪条是旧的
         for (Contradiction c : detector.detect(session.scopedUserId(), type, key, value, ledger)) {
             if (!alreadyOpen(session.scopedUserId(), c)) {
                 contradictions.save(c);
@@ -112,6 +121,7 @@ public class Librarian {
             }
         }
 
+        // 3. 账本只追加，不更新也不删除
         ledger.append(
                 session.scopedUserId(),
                 type,
@@ -126,6 +136,7 @@ public class Librarian {
 
     /** 写习惯层。和事实不同：不查矛盾、不要求确认、直接覆盖——用户说"以后简短点"就是从现在开始。 */
     private void writeHabits(Session session, JsonNode node) {
+        // 1. 模型没给习惯就直接结束，习惯层是可选的
         if (!node.isArray()) {
             return;
         }
@@ -133,9 +144,11 @@ public class Librarian {
             // key 走白名单：不设白名单，习惯表会长出几十个同义字段，既注入不下也没法用
             HabitStore.HabitKey key = HabitStore.HabitKey.of(h.path("key").asText(""));
             String value = h.path("value").asText("").trim();
+            // 2. 白名单外的 key、空值、超长值都丢掉，习惯是要注入提示词的
             if (key == null || value.isEmpty() || value.length() > 100) {
                 continue;
             }
+            // 3. 直接覆盖旧值，这就是"从现在开始"
             habits.put(session.scopedUserId(), key, value);
         }
     }
@@ -153,8 +166,10 @@ public class Librarian {
     }
 
     private String buildTranscript(Session session) {
+        // 1. 只取最近几轮，全量重抽会让同一句话被反复写进账本
         var all = session.messages();
         int from = Math.max(0, all.size() - WINDOW);
+        // 2. 工具结果不进抽取文本，它又长又没有事实
         StringBuilder sb = new StringBuilder();
         for (Message m : all.subList(from, all.size())) {
             if (m.role() == Message.Role.USER) {
@@ -163,19 +178,23 @@ public class Librarian {
                 sb.append("助手：").append(m.content()).append('\n');
             }
         }
+        // 3. 去掉尾部换行，长度阈值才准
         return sb.toString().trim();
     }
 
     private JsonNode parseJson(String raw) {
         try {
+            // 1. 模型常在 JSON 前后带说明文字，截出第一个 { 到最后一个 }
             String s = raw == null ? "" : raw.trim();
             int l = s.indexOf('{');
             int r = s.lastIndexOf('}');
             if (l >= 0 && r > l) {
                 s = s.substring(l, r + 1);
             }
+            // 2. 截不出来就交给解析器，它自己会失败
             return mapper.readTree(s);
         } catch (Exception e) {
+            // 3. 解析失败返回空对象，调用方按"没有事实"处理，不往外抛
             return mapper.createObjectNode();
         }
     }

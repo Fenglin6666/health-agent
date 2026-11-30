@@ -31,8 +31,10 @@ public class JdbcHabitStore implements HabitStore {
 
     @Override
     public Map<HabitKey, String> snapshot(String userId) {
+        // 1. 一次查出该用户全部习惯
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT habit_key, habit_value FROM user_habit WHERE owner = ?", userId);
+        // 2. 逐行还原成白名单枚举，认不出的键直接丢弃
         Map<HabitKey, String> out = new EnumMap<>(HabitKey.class);
         for (Map<String, Object> row : rows) {
             HabitKey k = HabitKey.of(String.valueOf(row.get("habit_key")));
@@ -40,6 +42,7 @@ public class JdbcHabitStore implements HabitStore {
                 out.put(k, String.valueOf(row.get("habit_value")));
             }
         }
+        // 3. 返回习惯映射
         return out;
     }
 

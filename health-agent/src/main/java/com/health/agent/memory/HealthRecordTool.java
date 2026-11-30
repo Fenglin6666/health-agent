@@ -55,10 +55,12 @@ public class HealthRecordTool implements Tool {
 
     @Override
     public ToolResult execute(Map<String, Object> args) {
+        // 1. 身份从上下文注入，拿不到就直接说查不了，不能拿参数冒充
         Object owner = args.get("_owner");
         if (owner == null || String.valueOf(owner).isBlank()) {
             return ToolResult.ok(name(), "（无法确定用户身份，查不到档案）", 0);
         }
+        // 2. 取全量快照；空档案提醒用户补过敏史和长期用药
         String ownerId = String.valueOf(owner);
         String category = String.valueOf(args.getOrDefault("category", "all"));
 
@@ -71,12 +73,14 @@ public class HealthRecordTool implements Tool {
             return ToolResult.ok(name(), sb.toString(), 0);
         }
 
+        // 3. 五类事实逐段铺开，category 负责过滤
         append(sb, snapshot, FactType.ALLERGY, "过敏史", category);
         append(sb, snapshot, FactType.MEDICATION, "长期用药", category);
         append(sb, snapshot, FactType.CHRONIC, "慢病", category);
         append(sb, snapshot, FactType.PREGNANCY, "孕产状态", category);
         append(sb, snapshot, FactType.SURGERY, "手术史", category);
 
+        // 4. 待确认项单独提示，模型回答时不能当事实，必要时向用户核实
         List<Contradiction> open = contradictions.open(ownerId);
         if (!open.isEmpty()) {
             sb.append("\n【待确认】以下记录前后不一致，回答时不要当成事实，必要时向用户核实：\n");
@@ -85,18 +89,22 @@ public class HealthRecordTool implements Tool {
                         .append("」，本次「").append(c.newValue()).append("」\n");
             }
         }
+        // 5. 返回拼好的档案文本
         return ToolResult.ok(name(), sb.toString().trim(), 0);
     }
 
     private static void append(StringBuilder sb, Map<FactType, List<FactLedger.Value>> snapshot,
                                FactType type, String label, String category) {
+        // 1. category 没选中这一类就整段跳过
         if (!"all".equalsIgnoreCase(category) && !type.name().equalsIgnoreCase(category)) {
             return;
         }
+        // 2. 这一类没值也跳过，不留空标签
         List<FactLedger.Value> values = snapshot.get(type);
         if (values == null || values.isEmpty()) {
             return;
         }
+        // 3. 用顿号把多条拼进一段，值有额外说明才加括号
         sb.append("【").append(label).append("】");
         for (int i = 0; i < values.size(); i++) {
             if (i > 0) {
@@ -108,6 +116,7 @@ public class HealthRecordTool implements Tool {
                 sb.append("（").append(v.value()).append("）");
             }
         }
+        // 4. 每类占一行
         sb.append('\n');
     }
 }

@@ -36,8 +36,10 @@ public class KnowledgeClient {
 
     public KnowledgeClient(ObjectMapper mapper,
                            @Value("${knowledge.base-url:http://localhost:8001}") String baseUrl) {
+        // 1. 存 mapper；baseUrl 去掉尾部斜杠，拼路径时不会出现双斜杠
         this.mapper = mapper;
         this.baseUrl = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
+        // 2. 连接超时压到 500ms，知识服务连不上要快速失败，不能拖住对话
         this.http = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofMillis(500))
                 .build();
@@ -66,20 +68,22 @@ public class KnowledgeClient {
     /** 发一次 GET，任何失败都返回 empty——知识服务挂了不该让整轮对话崩掉。 */
     private Optional<JsonNode> getJson(String url) {
         try {
+            // 1. 6 秒超时必须覆盖远程 embedding 的 P99，否则超时会被当成"没查到"
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(url))
-                    // 6 秒：远程 embedding 让检索从 80ms 变成 300-800ms。超时值必须覆盖真实 P99，
-                    // 否则超时会被当成"没查到"，模型据此说"我没有可靠资料"
                     .timeout(Duration.ofMillis(6000))
                     .GET()
                     .build();
+            // 2. 4xx/5xx 只记 warn 并降级成 empty，模型会据此说明没有依据
             HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() >= 400) {
                 log.warn("knowledge http {} for {}", response.statusCode(), url);
                 return Optional.empty();
             }
+            // 3. 正常响应解析成 JSON，字段取舍交给调用方
             return Optional.of(mapper.readTree(response.body()));
         } catch (IOException | InterruptedException e) {
+            // 4. 中断恢复标记，其余只记 debug——检索失败是常态，不必吵
             if (e instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
             }
@@ -89,6 +93,7 @@ public class KnowledgeClient {
     }
 
     private static List<Hit> toHits(JsonNode root) {
+        // 1. 逐条把 JSON 转成 Hit，字段缺失用空串，一条坏数据不该拖垮整页结果
         List<Hit> hits = new ArrayList<>();
         for (JsonNode node : root.path("hits")) {
             JsonNode otcNode = node.path("otc");
@@ -96,7 +101,7 @@ public class KnowledgeClient {
                     node.path("title").asText(""),
                     node.path("snippet").asText(""),
                     node.path("source").asText(""),
-                    // null = 非药品或未标注，调用方必须按"不是 OTC"处理（fail-safe）
+                    // 2. 只有明确布尔值才采信，null 表示非药品或未标注，调用方按非 OTC 处理
                     otcNode.isBoolean() ? otcNode.asBoolean() : null,
                     node.path("score").asDouble(0)
             ));

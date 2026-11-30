@@ -31,9 +31,11 @@ public class ProfileAggregator {
     }
 
     public List<ProfilePage> build(String owner) {
+        // 1. 先把当前值和统计合成每类条目，页面都从这里取
         Map<FactType, List<ProfilePage.Entry>> entriesByType =
                 collectEntries(ledger.snapshot(owner), statsByKey(owner));
 
+        // 2. 按配置顺序出页，没有条目的类型跳过
         List<ProfilePage> pages = new ArrayList<>();
         for (PageSpec spec : specs) {
             List<ProfilePage.Entry> entries = entriesByType.get(spec.type());
@@ -41,20 +43,24 @@ public class ProfileAggregator {
                 pages.add(pageOf(spec, entries, entriesByType));
             }
         }
+        // 3. 返回装配好的档案页
         return pages;
     }
 
     private Map<String, FactLedger.Stat> statsByKey(String owner) {
+        // 1. 把统计按"类型|键"索引，后面按条目取次数和首末时间
         Map<String, FactLedger.Stat> stats = new HashMap<>();
         for (FactLedger.Stat s : ledger.stats(owner)) {
             stats.put(s.type().name() + "|" + s.key(), s);
         }
+        // 2. 返回索引
         return stats;
     }
 
     /** 只收非空的页：链接只连到真实存在的页，指向空页的链接是噪声。 */
     private Map<FactType, List<ProfilePage.Entry>> collectEntries(
             Map<FactType, List<FactLedger.Value>> snapshot, Map<String, FactLedger.Stat> stats) {
+        // 1. 逐页收集当前值并配上统计，空类直接跳过
         Map<FactType, List<ProfilePage.Entry>> out = new EnumMap<>(FactType.class);
         for (PageSpec spec : specs) {
             List<FactLedger.Value> values = snapshot.get(spec.type());
@@ -67,6 +73,7 @@ public class ProfileAggregator {
             }
             out.put(spec.type(), entries);
         }
+        // 2. 返回有内容的分类条目，供出页用
         return out;
     }
 
@@ -82,6 +89,7 @@ public class ProfileAggregator {
 
     private ProfilePage pageOf(PageSpec spec, List<ProfilePage.Entry> entries,
                                Map<FactType, List<ProfilePage.Entry>> entriesByType) {
+        // 1. 只给真实存在的页建链接，连到空页就是噪声
         List<ProfilePage.Link> links = new ArrayList<>();
         for (LinkSpec link : spec.links()) {
             if (!entriesByType.containsKey(link.type())) {
@@ -93,11 +101,13 @@ public class ProfileAggregator {
                     target == null ? link.type().name() : target.title(),
                     link.relation()));
         }
+        // 2. 页面时间取条目里最新的，没有条目就用当前时间
         Instant updated = entries.stream()
                 .map(ProfilePage.Entry::lastSeen)
                 .filter(Objects::nonNull)
                 .max(Instant::compareTo)
                 .orElse(Instant.now());
+        // 3. 组装成一页
         return new ProfilePage(pageKey(spec.type()), spec.title(), spec.type(), entries, links, updated);
     }
 
@@ -112,9 +122,11 @@ public class ProfileAggregator {
     @SuppressWarnings("unchecked")
     private static List<PageSpec> loadSpecs() {
         try (InputStream in = new ClassPathResource("configs/memory/pages.yaml").getInputStream()) {
+            // 1. 读 YAML 拿页定义，缺省当空列表
             Map<String, Object> root = new Yaml().load(in);
             List<Map<String, Object>> raw = (List<Map<String, Object>>) root.getOrDefault("pages", List.of());
             List<PageSpec> out = new ArrayList<>();
+            // 2. 逐页解析类型、标题和它指向的链接
             for (Map<String, Object> p : raw) {
                 FactType type = FactType.valueOf(String.valueOf(p.get("type")));
                 List<Map<String, Object>> links = (List<Map<String, Object>>) p.getOrDefault("links", List.of());
@@ -126,6 +138,7 @@ public class ProfileAggregator {
                 }
                 out.add(new PageSpec(type, String.valueOf(p.get("title")), linkSpecs));
             }
+            // 3. 返回解析好的页规格
             return out;
         } catch (Exception e) {
             // 配置错就起不来，别带着空档案页跑——那种问题只会表现为"页面怎么什么都没有"

@@ -22,10 +22,12 @@ public class ReferralIndex {
 
     @SuppressWarnings("unchecked")
     public ReferralIndex() {
+        // 1. 启动时加载病种-医院表，读不到就起不来，别让推荐静默失效
         try (InputStream in = new ClassPathResource("configs/knowledge/referral.yaml").getInputStream()) {
             Map<String, Object> root = new Yaml().load(in);
             Object list = root == null ? null : root.get("items");
             if (list instanceof List<?> l) {
+                // 2. 原样存 map，字段等匹配时再按需取
                 for (Object o : l) {
                     items.add((Map<String, Object>) o);
                 }
@@ -37,9 +39,11 @@ public class ReferralIndex {
 
     /** 按症状/病名关键词匹配。命中第一个就返回——同时命中多个时先给的通常是更具体的。 */
     public Optional<Referral> match(String symptom) {
+        // 1. 空症状没有可匹配的
         if (symptom == null || symptom.isBlank()) {
             return Optional.empty();
         }
+        // 2. 按表顺序找第一个命中的病种，先给的通常更具体
         for (Map<String, Object> item : items) {
             Object kws = item.get("keywords");
             if (!(kws instanceof List<?> list)) {

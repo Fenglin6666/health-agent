@@ -4,10 +4,11 @@
 
 ## 注释
 
-- **javadoc ≤ 5 行**：只写函数描述 + 入参 + 出参，不写设计理由
-- **方法体内注释 ≤ 2 行**，超出就拆函数或挪进 `.agents/`
-- 只写 why，不写 what（代码本身说明 what）
-- 要写 1.2.3.4 步骤编号 —— 方便代码review
+- **javadoc ≤ 5 行**（只数 `*` 内容行，不含 `/**` 与 `*/`）：一句话描述 + 入参 + 出参，不写设计理由
+- **方法体 ≥3 条语句必须分步**：每步一行 `// 1. 做什么`，编号从 1 连续，写"这一步的目的"，不复述代码
+- 构造函数只做赋值，不分步
+- **步骤以外的体内注释 ≤ 2 行**（步骤注释不计入），超出就拆函数或挪进 `.agents/`
+- 分步以外的注释只写 why，不写 what
 - AI 阅读代码用 `strip-comments.py`，**编辑前必须读原文**
 
 javadoc 模板：
@@ -21,9 +22,24 @@ javadoc 模板：
  */
 ```
 
+分步模板（步骤注释是 what，但写的是**目的**，不是把代码翻译一遍）：
+
+```java
+private TurnResult clarify(TurnCtx ctx, KernelResult result, EventSink sink) {
+    // 1. 记下追问内容，报告里要能看出这一轮是怎么结束的
+    ctx.log.append("clarify", ctx.current, Map.of("text", safe(result.text())));
+    // 2. 没办完的诉求写进历史，用户补充完信息后下一轮还能接上
+    if (!ctx.pending.isEmpty()) {
+        keepPending(ctx);
+    }
+    // 3. 追问也是一轮正常结局，和 answer 走同一个收尾
+    return done(ctx, sink, result, "clarify");
+}
+```
+
 ## 函数
 
-- **超过 35 行必须拆**，拆出来的函数名就是原来那句注释
+- **超过 35 行必须拆**（只数代码行，不含注释与空行），拆出来的函数名就是原来那句注释
 - 参数超过 4 个，考虑收成一个对象
 
 ## 命名

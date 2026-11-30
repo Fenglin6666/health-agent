@@ -45,16 +45,19 @@ public class DomainEvalRunner {
      * @return 通过率、过程指标、与基线的 diff
      */
     public EvaluationRunner.EvalReport run(String baseUrl, String domain, Long baseline) {
+        // 1. 定下这次跑批的身份与基线，报告结尾要能对上
         long start = System.currentTimeMillis();
         String setName = "l1-" + domain;
         Long base = resolveBaseline(setName, baseline);
         long runId = evalRepo.startRun(setName, "ts=" + Instant.now(), base);
 
+        // 2. 逐条跑用例，结果和耗时都收进同一个累计器
         DomainRun acc = new DomainRun();
         for (Map<String, Object> c : loadCases(domain)) {
             acc.count(runCase(baseUrl, runId, c, acc.durations));
         }
 
+        // 3. 写回总分并出报告，过程指标随 extra 一起给
         int total = acc.results.size();
         evalRepo.finishRun(runId, total, acc.passed);
         return new EvaluationRunner.EvalReport("l1-" + domain, total, acc.passed,
@@ -71,11 +74,13 @@ public class DomainEvalRunner {
 
     private EvaluationRunner.CaseResult runCase(String baseUrl, long runId,
                                                 Map<String, Object> c, List<Long> durations) {
+        // 1. 先把用例字段取齐，缺省值也要能跑
         String id = String.valueOf(c.get("id"));
         String text = String.valueOf(c.get("text"));
         @SuppressWarnings("unchecked")
         Map<String, Object> expect = (Map<String, Object>) c.getOrDefault("expect", Map.of());
 
+        // 2. 发一次真实请求，用断言列表判过没过，失败原因拼成人能读的串
         long t0 = System.currentTimeMillis();
         String actual;
         boolean ok;
@@ -93,11 +98,13 @@ public class DomainEvalRunner {
         }
         durations.add(System.currentTimeMillis() - t0);
 
+        // 3. 落库一份、返回一份，控制器和基线 diff 各取所需
         evalRepo.saveResult(runId, id, expect.toString(), actual, ok, note);
         return new EvaluationRunner.CaseResult(text, expect.toString(), actual, ok, note);
     }
 
     private Map<String, Object> extra(DomainRun acc, long runId, String domain, Long baseline) {
+        // 1. 基础指标先填，域与降级/追问数要能直接看到
         Map<String, Object> extra = new LinkedHashMap<>();
         extra.put("run_id", runId);
         extra.put("domain", domain);
@@ -105,6 +112,7 @@ public class DomainEvalRunner {
         extra.put("clarify", acc.clarify);
         extra.put("p50_ms", percentile(acc.durations, 50));
         extra.put("p95_ms", percentile(acc.durations, 95));
+        // 2. 有基线才比 diff，没有就只报本次
         if (baseline != null) {
             EvalRepository.Diff d = evalRepo.diff(runId, baseline);
             extra.put("baseline_id", baseline);
@@ -117,9 +125,11 @@ public class DomainEvalRunner {
 
     /** 返回失败原因列表；空表示全过。包级可见，便于单测覆盖断言语义。 */
     List<String> check(AgentHttp.TurnDetail t, Map<String, Object> expect) {
+        // 1. 先把回答和首句取出来，text_ 类断言都基于这两样
         List<String> fail = new ArrayList<>();
         String answer = t.answer() == null ? "" : t.answer();
         String first = firstSentence(answer);
+        // 2. 按 key 前缀分派到对应断言组，未知 key 一律判失败
         for (Map.Entry<String, Object> e : expect.entrySet()) {
             String key = e.getKey();
             Object v = e.getValue();
@@ -135,6 +145,7 @@ public class DomainEvalRunner {
     }
 
     private static List<String> checkAgents(List<String> actual, String key, Object v) {
+        // 1. 期望值统一转成字符串列表，再按 key 选包含/排除语义
         List<String> fail = new ArrayList<>();
         List<String> want = strings(v);
         switch (key) {
@@ -154,6 +165,7 @@ public class DomainEvalRunner {
     }
 
     private static List<String> checkText(String answer, String first, String key, Object v) {
+        // 1. 同样先归一期望值，再按 key 选文本断言
         List<String> fail = new ArrayList<>();
         List<String> words = strings(v);
         switch (key) {
@@ -180,6 +192,7 @@ public class DomainEvalRunner {
     }
 
     private static List<String> checkTurn(AgentHttp.TurnDetail t, String key, Object v) {
+        // 1. 状态/段数/事件三类断言，按 key 选一种
         List<String> fail = new ArrayList<>();
         switch (key) {
             case "status_in" -> {
@@ -209,10 +222,12 @@ public class DomainEvalRunner {
         int clarify;
 
         void count(EvaluationRunner.CaseResult r) {
+            // 1. 收下这条结果，顺带统计通过数
             results.add(r);
             if (r.passed()) {
                 passed++;
             }
+            // 2. degraded / clarify 只做过程观察，不影响通过判定
             if (r.actual().contains("degraded")) {
                 degraded++;
             }
@@ -223,11 +238,13 @@ public class DomainEvalRunner {
     }
 
     private static String firstSentence(String text) {
+        // 1. 去掉首尾空白，再找第一个句末标点
         String s = text.strip();
         var m = SENTENCE_END.matcher(s);
         if (m.find()) {
             return s.substring(0, m.start());
         }
+        // 2. 没有句末标点就截前 60 字，避免整段塞进失败信息
         return s.length() > 60 ? s.substring(0, 60) : s;
     }
 
@@ -248,9 +265,11 @@ public class DomainEvalRunner {
     }
 
     private static long percentile(List<Long> values, int p) {
+        // 1. 空集合给 0，调用方不必判空
         if (values.isEmpty()) {
             return 0;
         }
+        // 2. 排序后按 ceil 取分位，越界钳回合法下标
         List<Long> sorted = new ArrayList<>(values);
         sorted.sort(Long::compareTo);
         int idx = (int) Math.ceil(sorted.size() * p / 100.0) - 1;
@@ -260,8 +279,10 @@ public class DomainEvalRunner {
     /** 包级可见：语料校验单测要用同一套加载逻辑，不能各写一份。 */
     @SuppressWarnings("unchecked")
     List<Map<String, Object>> loadCases(String domain) {
+        // 1. 按域拼语料路径，统一小写避免大小写不一致找不到文件
         String path = "configs/evaluation/l1/l1-" + domain.toLowerCase(Locale.ROOT) + ".yaml";
         try (InputStream in = new ClassPathResource(path).getInputStream()) {
+            // 2. 取 cases 段，空或类型不对就当语料坏了，不能静默通过
             Map<String, Object> root = new Yaml().load(in);
             Object cases = root == null ? null : root.get("cases");
             if (!(cases instanceof List<?> list) || list.isEmpty()) {
@@ -269,6 +290,7 @@ public class DomainEvalRunner {
             }
             return (List<Map<String, Object>>) list;
         } catch (Exception e) {
+            // 3. 任何加载异常都包成带路径的错误，便于定位是哪个域
             throw new IllegalStateException("L1 语料加载失败: " + path, e);
         }
     }

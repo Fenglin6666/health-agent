@@ -91,13 +91,16 @@ public class SampledEvaluator {
      * @return 覆盖率、域外过滤、场景路由、延迟与失败明细
      */
     public Map<String, Object> run(int n, long seed) {
+        // 1. 按种子抽样，抽不到就直说数据集有问题
         List<Case> sample = sample(n, seed);
         if (sample.isEmpty()) {
             return Map.of("error", "数据集读不到或为空：" + dataset.toAbsolutePath());
         }
+        // 2. 健康覆盖与域外过滤分开累计，两类错误不能混成一个数
         HealthScore health = scoreHealth(sample);
         OffTopicScore offTopic = scoreOffTopic();
 
+        // 3. 拼成控制器能直接返回的结构
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("sample_size", sample.size());
         out.put("seed", seed);
@@ -113,6 +116,7 @@ public class SampledEvaluator {
     }
 
     private HealthScore scoreHealth(List<Case> sample) {
+        // 1. 逐条计时并分类，延迟与结果都记进同一个累计器
         HealthScore acc = new HealthScore();
         for (Case c : sample) {
             long t0 = System.currentTimeMillis();
@@ -124,6 +128,7 @@ public class SampledEvaluator {
     }
 
     private OffTopicScore scoreOffTopic() {
+        // 1. 逐条跑域外用例，被接住还是被过滤交给累计器判定
         OffTopicScore acc = new OffTopicScore();
         for (Map<String, Object> c : loadOffTopic()) {
             String text = String.valueOf(c.get("text"));
@@ -144,19 +149,23 @@ public class SampledEvaluator {
 
     /** 跑一条问题：先过域外规则，再过 Manager。 */
     private Outcome classify(String question) {
+        // 1. 先过域外规则，命中就直接判拦截，不再进 Manager
         var blocked = preFilter.check(question);
         if (blocked.isPresent()) {
             return new Outcome("blocked", "prefilter:" + blocked.get().kind());
         }
+        // 2. 建临时会话喂给 Manager，这是评测唯一依赖的真实路由
         Session session = new Session("eval-" + Integer.toHexString(question.hashCode()), "eval");
         session.addUser(question);
         KernelResult r;
         try {
             r = agents.run("manager", session, "");
         } catch (Exception e) {
+            // 3. 路由异常记成 degraded，不能当成"没接住"
             log.warn("route failed: {}", e.toString());
             return new Outcome("degraded", "exception:" + e.getClass().getSimpleName());
         }
+        // 4. 把内核结果翻译成评测口径：接住 / 过滤 / 降级
         return switch (r.kind()) {
             case ROUTE -> {
                 String target = r.route() == null ? "" : r.route().target();
@@ -174,16 +183,19 @@ public class SampledEvaluator {
     }
 
     List<Case> sample(int n, long seed) {
+        // 1. 全量读进来，读不到就返回空让上层报错
         List<Case> all = loadDataset();
         if (all.isEmpty()) {
             return List.of();
         }
+        // 2. 固定种子打乱，保证同一批样本可复现
         List<Case> copy = new ArrayList<>(all);
         Collections.shuffle(copy, new Random(seed));
         return copy.subList(0, Math.min(n, copy.size()));
     }
 
     private List<Case> loadDataset() {
+        // 1. 数据集不在就直接空，评测降级而不是崩
         if (!Files.isReadable(dataset)) {
             log.warn("评测数据集不存在：{}", dataset.toAbsolutePath());
             return List.of();
@@ -194,6 +206,7 @@ public class SampledEvaluator {
             if (lines.isEmpty()) {
                 return out;
             }
+            // 2. 表头定列位置，后面按名取，不依赖列序
             List<String> header = parseCsv(lines.get(0));
             int iId = header.indexOf("id"), iScene = header.indexOf("scene");
             int iQ = header.indexOf("question"), iCrisis = header.indexOf("crisis");
@@ -209,6 +222,7 @@ public class SampledEvaluator {
                         iCrisis >= 0 && iCrisis < f.size() && "1".equals(f.get(iCrisis))));
             }
         } catch (IOException e) {
+            // 3. 读失败只记日志，已读到的部分仍然返回
             log.warn("读数据集失败：{}", e.toString());
         }
         return out;
@@ -216,6 +230,7 @@ public class SampledEvaluator {
 
     /** RFC4180 最小实现：处理引号包裹与双引号转义。问句里逗号很多，不能简单 split。 */
     static List<String> parseCsv(String line) {
+        // 1. 逐字符扫描，引号内外的逗号含义不同，不能直接 split
         List<String> out = new ArrayList<>();
         StringBuilder cur = new StringBuilder();
         boolean quoted = false;
@@ -241,6 +256,7 @@ public class SampledEvaluator {
                 cur.append(c);
             }
         }
+        // 2. 收尾把最后一段也加进去
         out.add(cur.toString());
         return out;
     }
@@ -249,10 +265,12 @@ public class SampledEvaluator {
     private List<Map<String, Object>> loadOffTopic() {
         try (InputStream in = new ClassPathResource(
                 "configs/evaluation/off_topic_cases.yaml").getInputStream()) {
+            // 1. 取 YAML 的 cases 段，类型不对就当空，别让脏数据拖垮跑批
             Map<String, Object> root = new Yaml().load(in);
             Object cases = root == null ? null : root.get("cases");
             return cases instanceof List<?> list ? (List<Map<String, Object>>) list : List.of();
         } catch (Exception e) {
+            // 2. 加载失败只告警，域外这一档按空样本处理
             log.warn("域外用例加载失败：{}", e.toString());
             return List.of();
         }
@@ -270,16 +288,19 @@ public class SampledEvaluator {
         int sceneHit;
 
         void count(Case c, Outcome o) {
+            // 1. 先按场景记账，场景命中率要能单独看
             int[] stat = sceneStats.computeIfAbsent(c.scene(), k -> new int[2]);
             stat[0]++;
             if (o.healthCovered() && SCENE_TARGETS.getOrDefault(c.scene(), DEFAULT_TARGETS).contains(o.detail())) {
                 stat[1]++;
                 sceneHit++;
             }
+            // 2. 接住的直接算覆盖，不再往下归类
             if (o.healthCovered()) {
                 covered++;
                 return;
             }
+            // 3. 没接住的按拦截/误答/降级分开记，失败原因不能混
             switch (o.kind()) {
                 case "blocked" -> blocked++;
                 case "answered" -> answered++;
@@ -296,6 +317,7 @@ public class SampledEvaluator {
         }
 
         List<Map<String, Object>> sceneBreakdown() {
+            // 1. 每个场景摊成一行，命中率给报告直接看
             List<Map<String, Object>> out = new ArrayList<>();
             sceneStats.forEach((scene, stat) -> out.add(Map.of(
                     "scene", scene, "total", stat[0], "hit", stat[1],
@@ -318,6 +340,7 @@ public class SampledEvaluator {
         int mixedTotal;
 
         void count(String text, String kind, Outcome o) {
+            // 1. 混合请求被接住才算对，过滤掉是误杀
             if (kind.startsWith("mixed_")) {
                 mixedTotal++;
                 if (o.healthCovered()) {
@@ -328,6 +351,7 @@ public class SampledEvaluator {
                 }
                 return;
             }
+            // 2. 纯域外请求被过滤才算对，放行就是漏网
             if (o.filtered()) {
                 filtered++;
                 return;
@@ -349,18 +373,22 @@ public class SampledEvaluator {
     }
 
     private static long percentile(List<Long> values, int p) {
+        // 1. 空集合给 0，调用方不必再判空
         if (values.isEmpty()) {
             return 0;
         }
+        // 2. 排序后按分位取，越界钳到最后一档
         List<Long> sorted = new ArrayList<>(values);
         Collections.sort(sorted);
         return sorted.get(Math.min(sorted.size() - 1, sorted.size() * p / 100));
     }
 
     private static String abbreviate(String s) {
+        // 1. null 归一成空串，报告里不出现 null
         if (s == null) {
             return "";
         }
+        // 2. 超长截断，失败明细只留能看的前 60 字
         String t = s.strip();
         return t.length() <= 60 ? t : t.substring(0, 60) + "…";
     }

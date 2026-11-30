@@ -66,6 +66,7 @@ public class DailyContextTool implements Tool {
 
     @Override
     public ToolResult execute(Map<String, Object> args) {
+        // 1. 日期、星期、节气一次算好，模型不该自己推今天是几号
         long t0 = System.currentTimeMillis();
         LocalDate today = LocalDate.now();
         StringBuilder sb = new StringBuilder();
@@ -74,6 +75,7 @@ public class DailyContextTool implements Tool {
                 .append(" ").append(WEEKDAY[today.getDayOfWeek().getValue() - 1]).append('\n');
         sb.append("【节气】").append(solarTerm(today)).append('\n');
 
+        // 2. 天气可能查不到，weather 自己会返回一句说明，直接拼进去
         String weather = weather(args);
         sb.append(weather);
 
@@ -82,6 +84,7 @@ public class DailyContextTool implements Tool {
 
     /** 当前所处节气：本年度已经过去的最后一个节气。 */
     static String solarTerm(LocalDate date) {
+        // 1. 逐个算今年各节气日期，取最后一个不晚于今天的
         int year = date.getYear();
         LocalDate current = null;
         String name = null;
@@ -92,25 +95,29 @@ public class DailyContextTool implements Tool {
                 name = TERMS[i];
             }
         }
+        // 2. 元旦到小寒之间仍属上一年冬至，单独给说法
         if (name == null) {
-            // 1 月 1 日到小寒之间，仍属上一年冬至
             return "冬至（" + TERMS[23] + " 之后，小寒未至）";
         }
         return name + "（" + current.getMonthValue() + "月" + current.getDayOfMonth() + "日起）";
     }
 
     static LocalDate termDate(int year, int index) {
+        // 1. 寿星公式：年份后两位 × 0.2422 加 C 值，再按闰年修正
         int y = year % 100;
         int month = index / 2 + 1;
         int day = (int) Math.floor(y * 0.2422 + C[index]) - (int) Math.floor((y - 1) / 4.0);
+        // 2. 夹到 1~31，公式在个别年份会算出界
         day = Math.max(1, Math.min(day, 31));
         return LocalDate.of(year, month, day);
     }
 
     private String weather(Map<String, Object> args) {
+        // 1. 没配地图就没有天气可查
         if (!amap.available()) {
             return "【天气】（未配置地图服务，查不到天气）";
         }
+        // 2. 优先用用户给的城市；没有就用会话坐标反查城市名
         String city = args.get("city") == null ? "" : String.valueOf(args.get("city")).trim();
         if (city.isEmpty()) {
             Double lat = toDouble(args.get("_lat"));
@@ -119,13 +126,16 @@ public class DailyContextTool implements Tool {
                 city = amap.cityOf(lat, lng).orElse("");
             }
         }
+        // 3. 还是不知道城市就明说要问，不要编天气
         if (city.isEmpty()) {
             return "【天气】（不知道用户在哪个城市。可以直接问一句「你在哪个城市」，不要编天气）";
         }
+        // 4. 查未来几天，空结果如实说查不到
         List<AmapClient.Weather> list = amap.weather(city);
         if (list.isEmpty()) {
             return "【天气】（查不到「" + city + "」的天气）";
         }
+        // 5. 逐天拼成一行，昼夜天气相同就不写"转"
         StringBuilder sb = new StringBuilder("【天气】").append(city).append('\n');
         for (AmapClient.Weather w : list) {
             sb.append("  ").append(w.date().isBlank() ? "今天" : w.date())
@@ -143,6 +153,7 @@ public class DailyContextTool implements Tool {
     }
 
     private static Double toDouble(Object v) {
+        // 1. 数字直接用，字符串再尝试解析
         if (v instanceof Number n) {
             return n.doubleValue();
         }
@@ -153,6 +164,7 @@ public class DailyContextTool implements Tool {
                 return null;
             }
         }
+        // 2. 其他类型都当没给坐标
         return null;
     }
 }

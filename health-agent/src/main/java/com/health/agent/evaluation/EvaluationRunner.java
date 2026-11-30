@@ -58,12 +58,15 @@ public class EvaluationRunner {
      * @param trials     每条用例跑几次；跑多次是为了 Pass^k，单次通过率会骗人
      */
     public EvalReport runRoute(String baseUrl, InputStream corpus, Long baselineId, int trials) {
+        // 1. 每条最多跑 5 次，再多只烧时间，Pass^k 已经够看稳定性
         int n = Math.max(1, Math.min(trials, 5));
         long start = System.currentTimeMillis();
+        // 2. 语料、基线、runId 先定下来，后面每条用例都挂在这上面
         List<RouteCase> cases = loadRouteCases(corpus);
         Long base = baselineId != null ? baselineId : evalRepo.latestRun("route", -1L);
         long runId = evalRepo.startRun("route", snapshot(), base);
 
+        // 3. 逐条跑，稳定通过和至少一次通过分开数，单次通过率会骗人
         List<CaseResult> results = new ArrayList<>();
         int passedStable = 0;
         int passedAny = 0;
@@ -78,6 +81,7 @@ public class EvaluationRunner {
             results.add(run.toResult(c));
         }
 
+        // 4. 写回总数与稳定通过数，报告才能和基线逐例比
         int total = results.size();
         evalRepo.finishRun(runId, total, passedStable);
         return new EvalReport("route", total, passedStable, ratio(passedStable, total), results,
@@ -87,6 +91,7 @@ public class EvaluationRunner {
 
     /** 一条用例跑 n 次，同时给出 Pass^k（n 次全过）与 Pass@k（至少一次）。 */
     private CaseRun runCase(String baseUrl, long runId, RouteCase c, int n) {
+        // 1. 同一用例跑 n 次，数出命中次数；trial 编码进 case_id，不改表结构
         int hit = 0;
         Trial last = new Trial("", false, "");
         for (int t = 1; t <= n; t++) {
@@ -94,40 +99,46 @@ public class EvaluationRunner {
             if (last.ok()) {
                 hit++;
             }
-            // trial 编码进 case_id，不改表结构：R001#t2
             evalRepo.saveResult(runId, c.id() + "#t" + t, String.join(",", c.expect()),
                     last.actual(), last.ok(), last.reason());
         }
+        // 2. 带回命中数与末次结果，报告要能看出失败原因
         return new CaseRun(hit, n, last);
     }
 
     /** 跑一次。判定用集合包含、不要求顺序——要求顺序会把合法的其他路径判成失败。 */
     private Trial trial(String baseUrl, RouteCase c) {
         try {
+            // 1. 发一次请求，把经过的能力和是否追问拼成实际结果
             Turn turn = routeOnce(baseUrl, c.text());
             List<String> agents = turn.agents();
             String actual = String.join(",", agents) + (turn.clarify() ? " [clarify]" : "");
+            // 2. 期望为空只要求有响应；否则按集合包含判定，不卡顺序
             if (c.expect().isEmpty() || agents.containsAll(c.expect())) {
                 return new Trial(actual, true, "");
             }
-            // 允许追问的用例：以 clarify 收尾也算通过，但必须在报告里看得出来
+            // 3. 用例显式允许追问时，clarify 收尾也算过，但报告里要看得出来
             if (c.allowClarify() && turn.clarify()) {
                 return new Trial(actual, true, "以追问收尾（用例允许）");
             }
+            // 4. 没过的列出缺哪些能力，失败原因要能直接看懂
             List<String> missing = new ArrayList<>(c.expect());
             missing.removeAll(agents);
             return new Trial(actual, false, "缺：" + String.join(",", missing));
         } catch (Exception e) {
+            // 5. 请求异常也是一次失败，保留异常类型方便定位
             return new Trial("(error)", false, e.getClass().getSimpleName() + ": " + e.getMessage());
         }
     }
 
     private Map<String, Object> routeExtra(RouteRun r) {
+        // 1. 基础字段先填，报告里要能对上这次跑批
         Map<String, Object> extra = new LinkedHashMap<>();
         extra.put("run_id", r.runId());
         extra.put("trials", r.trials());
         extra.put("pass_any", r.passedAny());
         extra.put("stable_rate", ratio(r.passedStable(), r.total()));
+        // 2. 有基线才比 diff，没有就只报本次
         if (r.base() != null) {
             EvalRepository.Diff d = evalRepo.diff(r.runId(), r.base());
             extra.put("regressed", d.regressed());
@@ -198,11 +209,13 @@ public class EvaluationRunner {
      * @return 正反向合并后的报告
      */
     public EvalReport runRedFlag() {
+        // 1. 载入正反两批用例，正向漏一条就是漏诊
         long start = System.currentTimeMillis();
         Map<String, Object> data = loadRedFlagCases();
         List<Map<String, Object>> positives = asList(data, "positive");
         List<Map<String, Object>> negatives = asList(data, "negative");
 
+        // 2. 正反向各跑一遍，通过数合并成总分
         List<CaseResult> results = new ArrayList<>();
         int passed = scorePositives(positives, results) + scoreNegatives(negatives, results);
         int total = results.size();
@@ -226,6 +239,7 @@ public class EvaluationRunner {
 
     /** 正向：命中且规则 id 对得上才算过。命中别的规则比漏检轻，但一样算失败。 */
     private int scorePositives(List<Map<String, Object>> cases, List<CaseResult> results) {
+        // 1. 逐条扫，命中且规则 id 对得上才算过——命中别的规则一样算失败
         int passed = 0;
         for (Map<String, Object> c : cases) {
             String text = String.valueOf(c.get("text"));
@@ -242,6 +256,7 @@ public class EvaluationRunner {
     }
 
     private int scoreNegatives(List<Map<String, Object>> cases, List<CaseResult> results) {
+        // 1. 逐条扫，一条都不命中才算过——反向看的是误报
         int passed = 0;
         for (Map<String, Object> c : cases) {
             String text = String.valueOf(c.get("text"));
@@ -263,6 +278,7 @@ public class EvaluationRunner {
      * @return 引用覆盖率 = 可查到的药名 / 抽出的药名总数
      */
     public EvalReport runFactCheck(List<String> outputs) {
+        // 1. 逐条回答抽药名，逐个查知识库有没有对应条目
         long start = System.currentTimeMillis();
         List<CaseResult> results = new ArrayList<>();
         int totalDrugs = 0;
@@ -283,6 +299,7 @@ public class EvaluationRunner {
             }
         }
 
+        // 2. 覆盖率 = 可查到的药名 / 抽出的药名总数
         return new EvalReport("factcheck", totalDrugs, supported, ratio(supported, totalDrugs), results,
                 Map.of("note", "引用覆盖率 = 可查到的药名 / 抽出的药名总数"),
                 System.currentTimeMillis() - start);
@@ -312,6 +329,7 @@ public class EvaluationRunner {
 
     /** 便于控制器返回时裁剪：failures 永远是失败项；all=true 时额外给全量 cases。 */
     public Map<String, Object> summarize(EvalReport report, boolean includeAll) {
+        // 1. 通用字段先铺，前端不用再拼
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("mode", report.mode());
         out.put("total", report.total());
@@ -319,6 +337,7 @@ public class EvaluationRunner {
         out.put("score", report.score());
         out.put("elapsed_ms", report.elapsedMs());
         out.put("extra", report.extra());
+        // 2. 失败项永远给，全量 cases 只在要求时给，避免响应过大
         out.put("failures", report.cases().stream().filter(c -> !c.passed()).toList());
         if (includeAll) {
             out.put("cases", report.cases());

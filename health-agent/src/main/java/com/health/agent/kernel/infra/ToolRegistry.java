@@ -14,7 +14,9 @@ public class ToolRegistry {
     private final Map<String, Tool> tools = new ConcurrentHashMap<>();
 
     public void register(Tool tool) {
+        // 1. 按名字占位，同名工具已存在时 putIfAbsent 会返回旧的
         Tool existing = tools.putIfAbsent(tool.name(), tool);
+        // 2. 撞名直接失败，否则后注册的会静默覆盖前一个
         if (existing != null) {
             throw new IllegalStateException("duplicate tool name: " + tool.name());
         }

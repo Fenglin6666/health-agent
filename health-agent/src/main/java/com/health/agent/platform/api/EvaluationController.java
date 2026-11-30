@@ -72,15 +72,18 @@ public class EvaluationController {
 
     @PostMapping("/factcheck")
     public Map<String, Object> factCheck(@RequestParam(defaultValue = "false") boolean all) {
+        // 1. 对每个探针问题跑一遍完整链路，收集模型的真实回答
         List<String> outputs = new ArrayList<>();
         for (String probe : FACT_CHECK_PROBES) {
             Session session = new Session("eval-" + probe.hashCode(), "eval");
             session.addUser(probe);
             KernelResult result = executeAgents.run("pharma", session, "");
+            // 2. 空回答不纳入比对，否则会把"没答出来"当成一次幻觉
             if (result.text() != null && !result.text().isBlank()) {
                 outputs.add(result.text());
             }
         }
+        // 3. 交给 runner 做事实校验并汇总
         return runner.summarize(runner.runFactCheck(outputs), all);
     }
 
@@ -95,7 +98,9 @@ public class EvaluationController {
     public Map<String, Object> l1(@RequestParam(defaultValue = "all") String domain,
                                   @RequestParam(required = false) Long baseline,
                                   @Value("${server.port:8080}") int port) {
+        // 1. 拼出本机服务地址，评测用例都往这个地址发真实请求
         String baseUrl = "http://localhost:" + port;
+        // 2. 指定单域时：校验域名合法后只跑这一个域
         if (!"all".equalsIgnoreCase(domain)) {
             if (!DomainEvalRunner.DOMAINS.contains(domain.toLowerCase())) {
                 throw new ApiErrors.BadRequest("unknown domain: " + domain
@@ -103,7 +108,7 @@ public class EvaluationController {
             }
             return runner.summarize(domainRunner.run(baseUrl, domain.toLowerCase(), baseline), true);
         }
-        // all：逐个域跑，汇总成一个总表。单域失败不影响其他域继续跑。
+        // 3. all：逐个域跑，汇总总用例数、通过数，单域失败不影响其他域继续跑
         List<Map<String, Object>> reports = new ArrayList<>();
         int total = 0;
         int passed = 0;
@@ -113,6 +118,7 @@ public class EvaluationController {
             total += ((Number) r.get("total")).intValue();
             passed += ((Number) r.get("passed")).intValue();
         }
+        // 4. 组装 all 模式的汇总表，得分按通过率算
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("mode", "l1-all");
         out.put("total", total);
@@ -138,7 +144,9 @@ public class EvaluationController {
         try (InputStream in = corpus == null || corpus.isBlank()
                 ? new ClassPathResource("configs/evaluation/route_cases.jsonl").getInputStream()
                 : Files.newInputStream(Path.of(corpus))) {
+            // 1. 用自定义语料或内置语料，拼出本机服务地址
             String baseUrl = "http://localhost:" + port;
+            // 2. 跑路由评测并汇总，语料流由 try 自动关闭
             return runner.summarize(runner.runRoute(baseUrl, in, baseline, trials), true);
         }
     }

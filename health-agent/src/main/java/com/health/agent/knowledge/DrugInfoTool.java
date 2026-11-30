@@ -50,6 +50,7 @@ public class DrugInfoTool implements Tool {
 
     @Override
     public String check(Map<String, Object> args) {
+        // 1. 只校验必填的 name，缺了就回错误让模型补
         Object name = args.get("name");
         if (name == null || String.valueOf(name).isBlank()) {
             return "name 不能为空";
@@ -59,22 +60,26 @@ public class DrugInfoTool implements Tool {
 
     @Override
     public ToolResult execute(Map<String, Object> args) {
+        // 1. 记开始时间，按通用名查结构化字段
         String name = String.valueOf(args.get("name")).trim();
         long t0 = System.currentTimeMillis();
         Optional<KnowledgeClient.Drug> found = client.drug(name);
         long elapsed = System.currentTimeMillis() - t0;
 
+        // 2. 查不到就明说没资料，模型不能凭记忆补说明书
         if (found.isEmpty()) {
             return ToolResult.ok(name(),
                     "（知识库里没有「" + name + "」的说明书条目。如实告诉用户没有可靠资料，不要凭记忆补。）",
                     elapsed);
         }
 
+        // 3. 第一行必须是处方属性，它决定推荐时要不要加"需医师处方"
         KnowledgeClient.Drug d = found.get();
         StringBuilder sb = new StringBuilder();
         sb.append("【处方属性】").append(d.otc() ? "非处方药（OTC）" : "处方药（需医师处方）")
                 .append('\n');
         sb.append("【通用名】").append(d.name()).append('\n');
+        // 4. 七项字段逐栏输出，空字段不占行
         append(sb, "适应症", d.indications());
         append(sb, "成人用法", d.dosage());
         append(sb, "禁忌", d.contraindications());

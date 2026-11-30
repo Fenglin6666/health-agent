@@ -40,10 +40,13 @@ public class WebSearchTool implements Tool {
     public WebSearchTool(ObjectMapper mapper,
                          @Value("${ha.search.endpoint:https://api.tavily.com/search}") String endpoint,
                          @Value("${ha.search.key:}") String key) {
+        // 1. 存下 mapper 和搜索配置，每次请求都要用
         this.mapper = mapper;
         this.endpoint = endpoint;
         this.key = key;
+        // 2. 建带连接超时的 HTTP 客户端，搜索接口连不上要快速失败
         this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+        // 3. 启动日志只说 key 有没有配，不打 key 本身
         log.info("web search ready: keyPresent={}", key != null && !key.isBlank());
     }
 
@@ -78,6 +81,7 @@ public class WebSearchTool implements Tool {
 
     @Override
     public ToolResult execute(Map<String, Object> args) {
+        // 1. 没配 key 要明确告诉模型联网不可用，静默返回空会被当成"网上也查不到"
         long t0 = System.currentTimeMillis();
         String query = String.valueOf(args.get("query")).trim();
         if (key == null || key.isBlank()) {
@@ -85,11 +89,13 @@ public class WebSearchTool implements Tool {
                     + "只能给知识库里已有的内容，不要凭记忆补药品的时效信息。）");
         }
         try {
+            // 2. 请求失败和成功给不同措辞，模型据此决定能不能引用
             String body = post(query);
             return body == null
                     ? done(t0, "（联网搜索暂时不可用，按本地知识回答并说明这一点）")
                     : done(t0, render(body));
         } catch (Exception e) {
+            // 3. 异常也只降级不抛出，工具失败不该中断整轮对话
             log.warn("web search failed: {}", e.toString());
             return done(t0, "（联网搜索失败：" + e.getClass().getSimpleName()
                     + "。按本地知识回答并说明这一点）");
@@ -98,12 +104,14 @@ public class WebSearchTool implements Tool {
 
     /** 发一次搜索请求。非 2xx 返回 null，由调用方决定怎么措辞。 */
     private String post(String query) throws Exception {
+        // 1. 按 Tavily 契约拼请求体，字段固定
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("api_key", key);
         body.put("query", query);
         body.put("max_results", 5);
         body.put("search_depth", "basic");
 
+        // 2. 12 秒超时，搜索比普通接口慢
         HttpRequest req = HttpRequest.newBuilder(URI.create(endpoint))
                 .timeout(Duration.ofSeconds(12))
                 .header("Content-Type", "application/json")
@@ -111,6 +119,7 @@ public class WebSearchTool implements Tool {
                         mapper.writeValueAsString(body), StandardCharsets.UTF_8))
                 .build();
         HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        // 3. 非 2xx 返回 null，不把错误页当成结果
         if (resp.statusCode() / 100 != 2) {
             log.warn("web search http {}: {}", resp.statusCode(), abbreviate(resp.body()));
             return null;
@@ -123,16 +132,17 @@ public class WebSearchTool implements Tool {
     }
 
     private String render(String raw) throws Exception {
+        // 1. 解析结果数组，空数组直接给"没搜到"
         JsonNode root = mapper.readTree(raw);
         JsonNode results = root.path("results");
         if (!results.isArray() || results.isEmpty()) {
             return "（没有搜到结果）";
         }
+        // 2. 逐条渲染，没有链接的直接丢——查不到出处的药品信息不该出现在回答里
         StringBuilder sb = new StringBuilder("【联网结果】\n");
         int n = 0;
         for (JsonNode r : results) {
             String url = r.path("url").asText("");
-            // 没有链接的结果直接丢：查不到出处的药品信息不该出现在回答里
             if (url.isBlank()) {
                 continue;
             }
@@ -147,6 +157,7 @@ public class WebSearchTool implements Tool {
                 break;
             }
         }
+        // 3. 一条都没留下就明说按无结果处理，别让模型以为搜到了
         if (n == 0) {
             return "（搜到了结果但没有一条带来源链接，按无结果处理）";
         }

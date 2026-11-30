@@ -20,6 +20,7 @@ public class JdbcTurnEventStore implements TurnEventStore {
     @Override
     public void append(TurnEvent e) {
         try {
+            // 1. (session_id, turn, seq) 唯一键 + INSERT IGNORE，重试不会写出重复事件
             jdbc.update("""
                             INSERT IGNORE INTO turn_event
                                 (session_id, turn, seq, type, agent, detail, elapsed_ms)
@@ -27,7 +28,7 @@ public class JdbcTurnEventStore implements TurnEventStore {
                             """,
                     e.sessionId(), e.turn(), e.seq(), e.type(), e.agent(), e.detail(), e.elapsedMs());
         } catch (RuntimeException ex) {
-            // 审计失败不中断对话，但必须留痕——否则"事件表缺了一段"永远没人发现
+            // 2. 审计失败不中断对话，但必须留痕——否则"事件表缺了一段"永远没人发现
             log.warn("turn_event 写入失败 session={} turn={} seq={}: {}",
                     e.sessionId(), e.turn(), e.seq(), ex.getMessage());
         }

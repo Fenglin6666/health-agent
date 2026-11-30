@@ -18,10 +18,12 @@ public class InMemoryTurnEventStore implements TurnEventStore {
 
     @Override
     public List<TurnEvent> list(String sessionId) {
+        // 1. 没有该会话直接给空列表，避免无谓地建空桶
         Map<String, TurnEvent> m = data.get(sessionId);
         if (m == null) {
             return List.of();
         }
+        // 2. 按 turn、seq 排好序返回，和 MySQL 版的顺序口径一致
         return m.values().stream()
                 .sorted(Comparator.comparingInt(TurnEvent::turn).thenComparingInt(TurnEvent::seq))
                 .toList();

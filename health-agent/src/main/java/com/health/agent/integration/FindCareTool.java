@@ -23,6 +23,7 @@ public class FindCareTool implements Tool {
     private final ReferralIndex referrals;
 
     public FindCareTool(AmapClient amap, DepartmentIndex departments, ReferralIndex referrals) {
+        // 1. 三个依赖启动时注入，工具本身无状态
         this.amap = amap;
         this.departments = departments;
         this.referrals = referrals;
@@ -62,6 +63,7 @@ public class FindCareTool implements Tool {
 
     @Override
     public ToolResult execute(Map<String, Object> args) {
+        // 1. 先把科室和强势医院写进输出，地图查不到也不影响这两项
         long t0 = System.currentTimeMillis();
         StringBuilder sb = new StringBuilder();
         String symptom = str(args, "symptom");
@@ -69,17 +71,20 @@ public class FindCareTool implements Tool {
         appendDepartment(sb, symptom);
         appendReferral(sb, symptom, str(args, "severity"));
 
+        // 2. 没配地图就到此为止，明确告诉模型查不到附近地点
         if (!amap.available()) {
             sb.append("（地图服务未配置，查不到附近地点）");
             return ok(sb, t0);
         }
 
+        // 3. 定类型并定位，定位失败时 locate 已写好提示，直接收尾
         String kind = String.valueOf(args.getOrDefault("kind", "hospital"));
         AmapClient.Point loc = locate(args, sb);
         if (loc == null) {
             return ok(sb, t0);
         }
 
+        // 4. 药店和医院半径不同，按类型选半径和 POI 码
         int radius = radiusOf(kind);
         String type = "pharmacy".equals(kind) ? AmapClient.TYPE_PHARMACY : AmapClient.TYPE_HOSPITAL;
         List<AmapClient.Poi> pois = amap.around(loc, str(args, "keywords"), type, radius);
@@ -87,6 +92,7 @@ public class FindCareTool implements Tool {
             appendNoResult(sb, radius);
             return ok(sb, t0);
         }
+        // 5. 有结果就渲染成清单，只有位置和营业信息
         appendPois(sb, pois, kind);
         return ok(sb, t0);
     }
@@ -99,9 +105,11 @@ public class FindCareTool implements Tool {
 
     /** 重症先给强势科室参考：离得近不等于看得好，这条必须在距离之前说。 */
     private void appendReferral(StringBuilder sb, String symptom, String severity) {
+        // 1. 非重症不查强势科室，普通病种按距离选就行
         if (!"severe".equals(severity)) {
             return;
         }
+        // 2. 重症先给强势科室参考，必须排在距离之前——近不等于看得好
         referrals.match(symptom).ifPresent(r ->
                 sb.append("【强势科室参考】").append(r.condition()).append(" 方向公认较强的是：")
                         .append(String.join("、", r.hospitals()))
@@ -110,9 +118,11 @@ public class FindCareTool implements Tool {
 
     /** 坐标优先：用户设过定位就不再问地址。返回 null 表示 sb 里已经写好了给用户看的话。 */
     private AmapClient.Point locate(Map<String, Object> args, StringBuilder sb) {
+        // 1. 定位优先：用户设过坐标就不必再问地址
         Double lat = toDouble(args.get("_lat"));
         Double lng = toDouble(args.get("_lng"));
         String address = str(args, "address").trim();
+        // 2. 没坐标但有地址就地理编码，失败时把追问话术写进 sb 并返回 null
         if ((lat == null || lng == null) && !address.isBlank()) {
             var geo = amap.geocode(address);
             if (geo.isEmpty()) {
@@ -124,6 +134,7 @@ public class FindCareTool implements Tool {
             lng = geo.get().lng();
             sb.append("【定位】按「").append(geo.get().formattedAddress()).append("」查\n");
         }
+        // 3. 仍然没有坐标就提示问城市，别硬编一个位置
         if (lat == null || lng == null) {
             sb.append("（没有位置信息。可以问用户所在的城市或区域，例如「朝阳区望京」）");
             return null;
@@ -143,19 +154,24 @@ public class FindCareTool implements Tool {
     }
 
     private void appendPois(StringBuilder sb, List<AmapClient.Poi> pois, String kind) {
+        // 1. 标题按类型切换，药店和医院说法不同
         sb.append("pharmacy".equals(kind) ? "【附近药店】\n" : "【附近医院】\n");
+        // 2. 最多列 5 家，再多用户也看不完
         for (int i = 0; i < Math.min(5, pois.size()); i++) {
             appendPoi(sb, i, pois.get(i));
         }
+        // 3. 结尾补能力边界：只有位置，没有号源和库存
         sb.append("（以上只有位置和营业信息，没有号源与库存）");
     }
 
     private static void appendPoi(StringBuilder sb, int index, AmapClient.Poi p) {
+        // 1. 序号和名称起头，距离有才附上
         sb.append(index + 1).append(". ").append(p.name());
         if (!p.distance().isBlank()) {
             sb.append("（").append(p.distance()).append(" 米）");
         }
         sb.append('\n');
+        // 2. 地址、营业、电话三行按需输出，空字段不占行
         appendLine(sb, "地址", p.address());
         appendLine(sb, "营业", p.openTime());
         appendLine(sb, "电话", p.tel());
@@ -176,6 +192,7 @@ public class FindCareTool implements Tool {
     }
 
     private static Double toDouble(Object v) {
+        // 1. 数字直接用，字符串再尝试解析
         if (v instanceof Number n) {
             return n.doubleValue();
         }
@@ -186,6 +203,7 @@ public class FindCareTool implements Tool {
                 return null;
             }
         }
+        // 2. 其他类型都当没给坐标
         return null;
     }
 }

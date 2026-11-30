@@ -29,14 +29,17 @@ public interface HabitStore {
         }
 
         public static HabitKey of(String code) {
+            // 1. 空码直接当无效，别去碰后面的比较
             if (code == null) {
                 return null;
             }
+            // 2. 枚举名和中文标签都认，用户传哪个都能对上
             for (HabitKey k : values()) {
                 if (k.name().equalsIgnoreCase(code.trim()) || k.label.equals(code.trim())) {
                     return k;
                 }
             }
+            // 3. 都对不上就是非法键
             return null;
         }
     }
