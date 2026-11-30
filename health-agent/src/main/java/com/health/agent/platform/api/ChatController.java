@@ -314,8 +314,14 @@ public class ChatController {
             // 入口不是固定的 Manager——用户上一句在问药，这一句大概率还在问药，
             // 每轮都从 Manager 重判等于把已建立的上下文丢掉重来。判错了当前 agent
             // 会自己交接出去（它有交接权），所以"从上次的地方继续"是安全的。
+            var guard = safety.newGuard(flag.isPresent());
             AgentRuntime.TurnResult turn = runtime.run(session, redFlagHint,
-                    token -> emit(emitter, "token", Map.of("delta", token)),
+                    token -> {
+                        String safe = guard.feed(token);
+                        if (!safe.isEmpty()) {
+                            emit(emitter, "token", Map.of("delta", safe));
+                        }
+                    },
                     (type, data) -> {
                         if ("handoff".equals(type)) {
                             stats.inc("handoff");
@@ -323,11 +329,18 @@ public class ChatController {
                         emit(emitter, type, data);
                     });
             session.turnImage(null);
-            finish(emitter, session, turn.last(), turn.finalAgent(), Map.of(
+
+            Map<String, Object> meta = Map.of(
                     "layer", "runtime",
                     "agent", turn.finalAgent(),
                     "handoffs", turn.handoffs(),
-                    "steps", turn.steps()));
+                    "steps", turn.steps());
+
+            if (turn.last().streamed()) {
+                finishStreamed(emitter, session, guard, turn.finalAgent(), meta);
+                return;
+            }
+            finish(emitter, session, turn.last(), turn.finalAgent(), meta);
         } catch (Exception e) {
             log.error("chat failed session={}", id, e);
             // 不发 completeWithError：那会让 Spring 尝试渲染 JSON 错误响应，
@@ -353,24 +366,24 @@ public class ChatController {
                 ? degradedReply(result.text())
                 : (result.text() == null ? "" : result.text());
 
-        if (result.streamed()) {
-            // 正文已经逐字发出去了，这里只补记录和审查。
-            // 注意：Safety 的"输出前必过"在流式下无法严格成立——字已经到用户眼前了。
-            // self 模式只记录不改写，所以没有实际差异；一旦切到 public 模式（会改写文本），
-            // 这条路必须改回缓冲，否则改写只作用于日志、不作用于用户看到的内容。
-            session.addAssistant(text, agent);
-            var verdict = safety.review(text, "self", false);
-            Map<String, Object> done = new LinkedHashMap<>(meta);
-            done.put("safety_issues", verdict.issues());
-            done.put("streamed", true);
-            done.put("turn", session.turnCount());
-            emit(emitter, "done", done);
-            emitter.complete();
-            librarian.consolidateAsync(session);
-            return;
-        }
-
         finish(emitter, session, text, agent, meta);
+    }
+
+    /** 流式回答已经边生成边过闸门，这里只补落库与收尾，不再二次审查。 */
+    private void finishStreamed(SseEmitter emitter, Session session, SafetyGate.StreamGuard guard,
+                                String agent, Map<String, Object> meta) {
+        String tail = guard.finish();
+        if (!tail.isEmpty()) {
+            emit(emitter, "token", Map.of("delta", tail));
+        }
+        session.addAssistant(guard.text(), agent);
+        Map<String, Object> done = new LinkedHashMap<>(meta);
+        done.put("safety_issues", guard.issues());
+        done.put("streamed", true);
+        done.put("turn", session.turnCount());
+        emit(emitter, "done", done);
+        emitter.complete();
+        librarian.consolidateAsync(session);
     }
 
     /**
@@ -405,7 +418,7 @@ public class ChatController {
         int turn = session.turnCount();
         turnEvents.append(TurnEvent.of(session.id(), turn, 1, "turn_start", agent, "{}", 0L));
 
-        var verdict = safety.review(text, "self", false);
+        var verdict = safety.review(text, false);
         emit(emitter, "token", Map.of("delta", verdict.text()));
         session.addAssistant(verdict.text(), agent);
 

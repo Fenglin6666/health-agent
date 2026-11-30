@@ -85,7 +85,7 @@ public class SampledEvaluator {
 
     public SampledEvaluator(ExecuteAgents agents,
                             OffTopicFilter preFilter,
-                            @Value("${ha-eval.dataset:docs/test-data/medical-agent-5000-questions.csv}")
+                            @Value("${ha-eval.dataset:eval/data/medical-agent-5000-questions.csv}")
                             String datasetPath) {
         this.agents = agents;
         this.preFilter = preFilter;
