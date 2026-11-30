@@ -13,8 +13,8 @@ import java.util.Optional;
  * <p>和 `knowledge_search` 的分工：那个返回"最相关的几段文字"，这个返回**字段**。
  * 模型问"布洛芬的禁忌是什么"，它需要的是禁忌那一栏，不是一篇要自己读的段落。
  *
- * <p>输出里第一行就是处方属性。这不是装饰——它是模型判断"能不能推荐"的唯一依据。
- * 把 otc 埋在文本中间，模型会漏看，然后推荐一个处方药。
+ * <p>输出里第一行就是处方属性。这不是装饰——处方药推荐时必须额外标"需医师处方"，
+ * 标错或漏标，用户会当成可以自己买的药。
  */
 @Component
 public class DrugInfoTool implements Tool {
@@ -33,7 +33,7 @@ public class DrugInfoTool implements Tool {
     @Override
     public String description() {
         return "查药品说明书的客观字段：适应症、成人用法用量、禁忌、不良反应、相互作用、疗程、停药指征。"
-                + "返回第一行标明是处方药还是非处方药（OTC）——只有 OTC 才能推荐具体品种。"
+                + "返回第一行标明是处方药还是非处方药（OTC）——处方药推荐时必须注明需医师处方。"
                 + "用户提到任何具体药名时都应该先调用它。";
     }
 
@@ -72,7 +72,7 @@ public class DrugInfoTool implements Tool {
 
         KnowledgeClient.Drug d = found.get();
         StringBuilder sb = new StringBuilder();
-        sb.append("【处方属性】").append(d.otc() ? "非处方药（OTC，可以推荐具体品种）" : "处方药（不可推荐品种与剂量）")
+        sb.append("【处方属性】").append(d.otc() ? "非处方药（OTC）" : "处方药（需医师处方）")
                 .append('\n');
         sb.append("【通用名】").append(d.name()).append('\n');
         append(sb, "适应症", d.indications());
