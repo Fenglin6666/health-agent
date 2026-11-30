@@ -22,3 +22,6 @@ venv/
 .tmp/
 .DS_Store
 Thumbs.db
+
+# 工作区记忆（不是代码）
+.workbuddy-ai/
