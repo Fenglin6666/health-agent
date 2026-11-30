@@ -12,15 +12,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Prompt 加载器。
- *
- * <p>存在的理由：prompt 是资产，要能 diff、能回滚、能被评测集覆盖。写在 Java 字符串里，
- * 这三件事一件都做不了。
- *
- * <p><b>片段复用</b>：用 {@code {{include:片段名}}} 引入 {@code prompts/fragments/片段名.md}。
- * 只解决"同一段规则要在多个 agent 里保持一致"这一个问题——红旗清单改一处，doctor 和 care
- * 同时生效。不做条件加载、不做按需激活：四个 agent 的 prompt 加起来不到 400 行，
- * 那套机制的成本大于收益。
+ * Prompt 加载器：从 classpath 读取 prompt，支持 {{include:片段名}} 复用片段。
  */
 @Component
 public class PromptLoader {

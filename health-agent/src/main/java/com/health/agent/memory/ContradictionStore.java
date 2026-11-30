@@ -3,10 +3,7 @@ package com.health.agent.memory;
 import java.util.List;
 
 /**
- * 矛盾存储。
- *
- * <p>只追加 + 状态变更（OPEN → RESOLVED / DISMISSED），不删除。
- * 一条矛盾被"解决"本身也是信息——它说明用户确认过。
+ * 矛盾存储：只追加 + 状态变更（OPEN → RESOLVED / DISMISSED），不删除。
  */
 public interface ContradictionStore {
 

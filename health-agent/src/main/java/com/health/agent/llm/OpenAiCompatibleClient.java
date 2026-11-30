@@ -18,6 +18,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
@@ -25,11 +26,8 @@ import java.util.stream.Stream;
 /**
  * OpenAI 兼容协议的模型接入实现。
  *
- * <p>为什么自写而不是用框架：这层本质是 HTTP + SSE + JSON 校验，一千行以内能覆盖；
- * 框架的抽象会挡住 token 计数和延迟归因，而这两个是本项目的核心指标。
- *
- * <p>兼容范围：任何提供 /chat/completions 的服务（OpenAI、DeepSeek、通义、智谱、
- * vLLM、Ollama 的 OpenAI 兼容端点）。
+ * <p>自写而不是用框架：这层本质是 HTTP + SSE + JSON 校验，框架的抽象会挡住 token 计数和延迟归因。
+ * 兼容任何提供 /chat/completions 的服务（OpenAI、DeepSeek、通义、智谱、vLLM、Ollama）。
  */
 @Component
 public class OpenAiCompatibleClient implements LlmClient {
@@ -37,20 +35,13 @@ public class OpenAiCompatibleClient implements LlmClient {
     private static final Logger log = LoggerFactory.getLogger(OpenAiCompatibleClient.class);
 
     /**
-     * 决策输出契约。所有 agent 共用一套 JSON 格式，内核只认这四种 decision。
+     * 决策输出契约，按有没有工具分两版。
      *
-     * <p>放在内核层而不是各 prompt 里，理由：一是 json_object 模式要求 prompt 含 "json"，
-     * 二是避免新增 agent 时忘记写格式导致解析失败。
-     */
-    /**
-     * 决策契约。**按有没有工具分两版**——这一点很关键。
+     * <p>有工具的 agent 回答要展开成长文，塞进 JSON 的 text 字段会让首 token 慢一倍，所以它们的
+     * ANSWER 只发信号，正文另起一次流式请求。两版不能合并——指令矛盾时模型不会追问，只挑熟悉的那条办。
      *
-     * <p>有工具的 agent 回答要展开成长文，如果塞进 JSON 的 text 字段，模型必须把整段话
-     * 生成完、再被解析、再一次性发出去，首 token 会慢一倍。所以它们的 ANSWER 只发一个信号，
-     * 正文由内核另起一次流式请求生成。
-     *
-     * <p>两版契约不能合并成"一处说带 text、另一处说别带"——模型会挑先看到的那条执行。
-     * 指令自相矛盾时，模型不会追问，只会照它更熟悉的那条办。
+     * @param hasTools 该 agent 是否绑定了工具
+     * @return 拼进 system prompt 的契约文本
      */
     private static String jsonContract(boolean hasTools) {
         String answerLine = hasTools
@@ -174,12 +165,8 @@ public class OpenAiCompatibleClient implements LlmClient {
     }
 
     private HttpRequest buildRequest(LlmRequest request, boolean jsonMode, boolean stream) {
-        String model = request.model() == null || request.model().isBlank()
-                ? props.modelExecute()
-                : request.model();
-
         ObjectNode body = mapper.createObjectNode();
-        body.put("model", model);
+        body.put("model", modelOf(request));
         body.put("temperature", request.temperature());
         body.put("max_tokens", request.maxTokens());
         if (stream) {
@@ -187,89 +174,101 @@ public class OpenAiCompatibleClient implements LlmClient {
         }
 
         ArrayNode messages = body.putArray("messages");
-        String systemPrompt = request.systemPrompt();
-        if (jsonMode) {
-            // json_object 模式要求 prompt 中出现 "json" 字样（DeepSeek/OpenAI 都会校验）。
-            // 把输出契约收在内核层，避免每个 prompt 各写一遍、也避免写漏。
-            systemPrompt = (systemPrompt == null || systemPrompt.isBlank() ? "" : systemPrompt + "\n\n")
-                    + jsonContract(!request.tools().isEmpty());
-        }
-        // 工具清单渲染进 prompt，而不是走 API 原生 tools 参数：
-        // 各家对 tool_calls / tool_call_id 的配对要求不一致（DeepSeek 会直接 422），
-        // 而本项目的工具调用本来就是"应用层模拟"，没必要绑死在某家的协议上。
-        if (!request.tools().isEmpty()) {
-            StringBuilder sb = new StringBuilder(systemPrompt == null ? "" : systemPrompt);
-            sb.append("\n\n【可用工具】\n");
-            for (ToolRegistry.ToolSpec spec : request.tools()) {
-                sb.append("- ").append(spec.name()).append("：").append(spec.description())
-                        .append("\n  参数 schema：").append(spec.paramsSchema()).append('\n');
-            }
-            sb.append("调用方式：{\"decision\":\"TOOL\",\"tool\":\"工具名\",\"args\":{...}}");
-            systemPrompt = sb.toString();
-        }
+        String systemPrompt = systemPromptOf(request, jsonMode);
         if (systemPrompt != null && !systemPrompt.isBlank()) {
             messages.addObject().put("role", "system").put("content", systemPrompt);
         }
         for (Message m : request.messages()) {
-            ObjectNode node = messages.addObject();
-            // 工具结果作为普通 user 消息回填：不走 tool role，避免 tool_call_id 配对问题。
-            // 前缀标出是工具输出，模型能区分，人也看得懂。
-            if (m.role() == Message.Role.TOOL) {
-                node.put("role", "user");
-                node.put("content", "[工具 " + (m.name() == null ? "" : m.name()) + " 的输出]\n"
-                        + (m.content() == null ? "" : m.content()));
-                continue;
-            }
-            node.put("role", switch (m.role()) {
-                case SYSTEM -> "system";
-                case USER -> "user";
-                case ASSISTANT -> "assistant";
-                case TOOL -> "user";
-            });
-            // 当轮图片只挂最后一条 user 消息：历史里没有图，所以必然是这一条。
-            // 多模态格式是 content 数组，纯文本仍用字符串——两者不能混，接口会拒。
-            boolean withImage = request.imageBase64() != null && !request.imageBase64().isBlank()
-                    && m.role() == Message.Role.USER
-                    && m == lastUser(request);
-            if (withImage) {
-                ArrayNode parts = node.putArray("content");
-                parts.addObject().put("type", "text")
-                        .put("text", m.content() == null ? "" : m.content());
-                parts.addObject().put("type", "image_url").putObject("image_url")
-                        .put("url", "data:image/jpeg;base64," + request.imageBase64());
-            } else {
-                node.put("content", m.content() == null ? "" : m.content());
-            }
+            appendMessage(messages, m, request);
         }
 
         if (jsonMode) {
             body.putObject("response_format").put("type", "json_object");
         }
+        return newHttpRequest(body);
+    }
 
+    private String modelOf(LlmRequest request) {
+        return request.model() == null || request.model().isBlank()
+                ? props.modelExecute()
+                : request.model();
+    }
+
+    /** 拼 system prompt：json 契约 + 工具清单，都在这层注入，各 prompt 文件里不重复写。 */
+    private String systemPromptOf(LlmRequest request, boolean jsonMode) {
+        String base = request.systemPrompt();
+        if (jsonMode) {
+            // json_object 模式要求 prompt 里出现 "json" 字样，DeepSeek/OpenAI 都会校验
+            base = (base == null || base.isBlank() ? "" : base + "\n\n")
+                    + jsonContract(!request.tools().isEmpty());
+        }
+        if (request.tools().isEmpty()) {
+            return base;
+        }
+        // 工具清单走 prompt 而不走原生 tools 参数：各家对 tool_call_id 配对要求不一致（DeepSeek 直接 422）
+        return (base == null ? "" : base) + toolsBlock(request.tools());
+    }
+
+    private static String toolsBlock(List<ToolRegistry.ToolSpec> tools) {
+        StringBuilder sb = new StringBuilder("\n\n【可用工具】\n");
+        for (ToolRegistry.ToolSpec spec : tools) {
+            sb.append("- ").append(spec.name()).append("：").append(spec.description())
+                    .append("\n  参数 schema：").append(spec.paramsSchema()).append('\n');
+        }
+        sb.append("调用方式：{\"decision\":\"TOOL\",\"tool\":\"工具名\",\"args\":{...}}");
+        return sb.toString();
+    }
+
+    /** 追加一条历史消息。工具结果回填成 user 消息，绕开 tool role 的配对问题。 */
+    private void appendMessage(ArrayNode messages, Message m, LlmRequest request) {
+        ObjectNode node = messages.addObject();
+        if (m.role() == Message.Role.TOOL) {
+            node.put("role", "user");
+            node.put("content", "[工具 " + (m.name() == null ? "" : m.name()) + " 的输出]\n"
+                    + (m.content() == null ? "" : m.content()));
+            return;
+        }
+        node.put("role", switch (m.role()) {
+            case SYSTEM -> "system";
+            case USER -> "user";
+            case ASSISTANT -> "assistant";
+            case TOOL -> "user";
+        });
+        if (withImage(m, request)) {
+            appendImageParts(node, m, request.imageBase64());
+            return;
+        }
+        node.put("content", m.content() == null ? "" : m.content());
+    }
+
+    private static boolean withImage(Message m, LlmRequest request) {
+        return request.imageBase64() != null && !request.imageBase64().isBlank()
+                && m.role() == Message.Role.USER
+                && m == lastUser(request);
+    }
+
+    /** 多模态格式是 content 数组，纯文本仍是字符串——两者不能混，接口会拒。 */
+    private static void appendImageParts(ObjectNode node, Message m, String imageBase64) {
+        ArrayNode parts = node.putArray("content");
+        parts.addObject().put("type", "text").put("text", m.content() == null ? "" : m.content());
+        parts.addObject().put("type", "image_url").putObject("image_url")
+                .put("url", "data:image/jpeg;base64," + imageBase64);
+    }
+
+    private HttpRequest newHttpRequest(ObjectNode body) {
         HttpRequest.Builder builder = HttpRequest.newBuilder()
                 .uri(URI.create(props.baseUrl() + "/chat/completions"))
                 .timeout(Duration.ofSeconds(props.timeoutSeconds()))
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(body.toString()));
-
         if (props.apiKey() != null && !props.apiKey().isBlank()) {
             builder.header("Authorization", "Bearer " + props.apiKey());
         }
-        // 走网关时用内网令牌，不走网关（直连）时为空
+        // 走网关时用内网令牌，直连时为空
         if (props.internalToken() != null && !props.internalToken().isBlank()) {
             builder.header("X-Internal-Token", props.internalToken());
         }
         return builder.build();
-    }
-
-    private JsonNode parseSchema(String schema) {
-        try {
-            return mapper.readTree(schema);
-        } catch (Exception e) {
-            ObjectNode empty = mapper.createObjectNode();
-            empty.put("type", "object");
-            return empty;
-        }
     }
 
     private String extractDelta(String data) {
@@ -281,19 +280,13 @@ public class OpenAiCompatibleClient implements LlmClient {
         }
     }
 
-    // ------------------------------------------------------------------
-    // 离线模式：未配置 LLM_API_KEY 时用固定逻辑跑通链路，方便直接体验。
-    // 这不是降级容错，是开发期脚手架——配了 key 就不会走到这里。
-    // ------------------------------------------------------------------
-
+    // 离线模式：没配 LLM_API_KEY 时用固定逻辑跑通链路。开发期脚手架，不是降级容错。
     private boolean offline() {
         return props.isOfflineEffective();
     }
 
     private Decision offlineDecision(LlmRequest request) {
         String prompt = request.systemPrompt() == null ? "" : request.systemPrompt();
-        String lastUser = lastUserMessage(request);
-
         if (prompt.contains("路由器")) {
             return new Decision.Route("doctor", "symptom", 0.5,
                     "离线模式：默认路由到问诊", Map.of());
@@ -302,8 +295,7 @@ public class OpenAiCompatibleClient implements LlmClient {
     }
 
     private String offlineText(LlmRequest request) {
-        String lastUser = lastUserMessage(request);
-        return "（离线模式）我收到了：" + lastUser
+        return "（离线模式）我收到了：" + lastUserMessage(request)
                 + "\n\n配置 `LLM_API_KEY` 后，这里会变成完整的问诊回复。"
                 + "\n\n离线模式下仍可验证：红旗中断、意图漏斗、Safety 审查这三条链路。";
     }

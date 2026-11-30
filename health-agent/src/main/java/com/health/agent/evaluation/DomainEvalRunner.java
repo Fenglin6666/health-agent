@@ -5,6 +5,7 @@ import org.springframework.stereotype.Component;
 import org.yaml.snakeyaml.Yaml;
 
 import java.io.InputStream;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -13,24 +14,12 @@ import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
- * L1 域过程评测。
+ * L1 域过程评测：某个域的中间行为对不对——该追问的追问了吗、该闭嘴的闭嘴了吗。
  *
- * <p>三层评测各回答一个问题：
- * <ul>
- *   <li><b>L0 端到端</b>（{@link EvaluationRunner#runRoute}）：用户能不能拿到对的结果。</li>
- *   <li><b>L1 域过程</b>（本类）：某个域的中间行为对不对——该追问的追问了吗、该闭嘴的闭嘴了吗。</li>
- *   <li><b>L2 组件</b>（单测）：单个类算得对不对。</li>
- * </ul>
+ * <p>只有 L0 时会遇到"知道坏了，不知道哪坏了"。L1 把域内可判定的行为拆成一条条断言，
+ * 让失败能定位到具体规则。只做确定性断言，判不了的（如"医学上对不对"）留给人工抽检。
  *
- * <p>只有 L0 时会遇到"知道坏了，不知道哪坏了"：一条回答不理想，可能是路由错、可能是该追问没追问、
- * 也可能是答得太啰嗦。L1 把域内可判定的行为拆成一条条断言，让失败能定位到具体规则。
- *
- * <p><b>只做确定性断言，不做 LLM 互评。</b>L1 的价值是稳定可回归，
- * 引入模型判模型会把噪声带进门禁。判不了的（如"医学上对不对"）留给人工抽检，
- * 在域规格里标了"人工"的验收项不在这里假装自动。
- *
- * <p><b>未知检查项一律判失败。</b>写错一个 key 就静默通过，比没有评测更危险——
- * 它会让人以为这条规则在守着。
+ * <p>未知检查项一律判失败：写错一个 key 就静默通过，比没有评测更危险。
  */
 @Component
 public class DomainEvalRunner {
@@ -52,73 +41,70 @@ public class DomainEvalRunner {
      *
      * @param baseUrl  运行中的服务地址
      * @param domain   sc / ks / ri / nv
-     * @param baseline 对比基线。null = 自动找上一次；0 = 不对比（用于作废基线之后的首跑）
+     * @param baseline 对比基线。null = 自动找上一次；0 = 不对比（作废基线之后的首跑）
+     * @return 通过率、过程指标、与基线的 diff
      */
     public EvaluationRunner.EvalReport run(String baseUrl, String domain, Long baseline) {
         long start = System.currentTimeMillis();
-        List<Map<String, Object>> raw = loadCases(domain);
         String setName = "l1-" + domain;
+        Long base = resolveBaseline(setName, baseline);
+        long runId = evalRepo.startRun(setName, "ts=" + Instant.now(), base);
+
+        DomainRun acc = new DomainRun();
+        for (Map<String, Object> c : loadCases(domain)) {
+            acc.count(runCase(baseUrl, runId, c, acc.durations));
+        }
+
+        int total = acc.results.size();
+        evalRepo.finishRun(runId, total, acc.passed);
+        return new EvaluationRunner.EvalReport("l1-" + domain, total, acc.passed,
+                ratio(acc.passed, total), acc.results, extra(acc, runId, domain, base),
+                System.currentTimeMillis() - start);
+    }
+
+    private Long resolveBaseline(String setName, Long baseline) {
         if (baseline == null) {
-            baseline = evalRepo.latestRun(setName, -1L);
-        } else if (baseline == 0) {
-            baseline = null;
+            return evalRepo.latestRun(setName, -1L);
         }
-        long runId = evalRepo.startRun(setName, "ts=" + java.time.Instant.now(), baseline);
+        return baseline == 0 ? null : baseline;
+    }
 
-        List<EvaluationRunner.CaseResult> results = new ArrayList<>();
-        List<Long> durations = new ArrayList<>();
-        int passed = 0;
-        int degraded = 0;
-        int clarify = 0;
+    private EvaluationRunner.CaseResult runCase(String baseUrl, long runId,
+                                                Map<String, Object> c, List<Long> durations) {
+        String id = String.valueOf(c.get("id"));
+        String text = String.valueOf(c.get("text"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> expect = (Map<String, Object>) c.getOrDefault("expect", Map.of());
 
-        for (Map<String, Object> c : raw) {
-            String id = String.valueOf(c.get("id"));
-            String text = String.valueOf(c.get("text"));
-            @SuppressWarnings("unchecked")
-            Map<String, Object> expect = (Map<String, Object>) c.getOrDefault("expect", Map.of());
-
-            long t0 = System.currentTimeMillis();
-            AgentHttp.TurnDetail turn;
-            String actual;
-            boolean ok;
-            String note;
-            try {
-                turn = agentHttp.ask(baseUrl, text);
-                durations.add(System.currentTimeMillis() - t0);
-                actual = turn.agents() + " / " + turn.status();
-                List<String> failures = check(turn, expect);
-                ok = failures.isEmpty();
-                note = ok ? "" : String.join("；", failures);
-            } catch (Exception e) {
-                durations.add(System.currentTimeMillis() - t0);
-                actual = "(error)";
-                ok = false;
-                note = e.getClass().getSimpleName() + ": " + e.getMessage();
-            }
-
-            if (ok) {
-                passed++;
-            }
-            if (actual.contains("degraded")) {
-                degraded++;
-            }
-            if (actual.contains("clarify")) {
-                clarify++;
-            }
-            results.add(new EvaluationRunner.CaseResult(text, expect.toString(), actual, ok, note));
-            evalRepo.saveResult(runId, id, expect.toString(), actual, ok, note);
+        long t0 = System.currentTimeMillis();
+        String actual;
+        boolean ok;
+        String note;
+        try {
+            AgentHttp.TurnDetail turn = agentHttp.ask(baseUrl, text);
+            actual = turn.agents() + " / " + turn.status();
+            List<String> failures = check(turn, expect);
+            ok = failures.isEmpty();
+            note = ok ? "" : String.join("；", failures);
+        } catch (Exception e) {
+            actual = "(error)";
+            ok = false;
+            note = e.getClass().getSimpleName() + ": " + e.getMessage();
         }
+        durations.add(System.currentTimeMillis() - t0);
 
-        int total = results.size();
-        evalRepo.finishRun(runId, total, passed);
+        evalRepo.saveResult(runId, id, expect.toString(), actual, ok, note);
+        return new EvaluationRunner.CaseResult(text, expect.toString(), actual, ok, note);
+    }
 
+    private Map<String, Object> extra(DomainRun acc, long runId, String domain, Long baseline) {
         Map<String, Object> extra = new LinkedHashMap<>();
         extra.put("run_id", runId);
         extra.put("domain", domain);
-        extra.put("degraded", degraded);
-        extra.put("clarify", clarify);
-        extra.put("p50_ms", percentile(durations, 50));
-        extra.put("p95_ms", percentile(durations, 95));
+        extra.put("degraded", acc.degraded);
+        extra.put("clarify", acc.clarify);
+        extra.put("p50_ms", percentile(acc.durations, 50));
+        extra.put("p95_ms", percentile(acc.durations, 95));
         if (baseline != null) {
             EvalRepository.Diff d = evalRepo.diff(runId, baseline);
             extra.put("baseline_id", baseline);
@@ -126,93 +112,114 @@ public class DomainEvalRunner {
             extra.put("fixed", d.fixed());
             extra.put("worse", d.worse());
         }
-        return new EvaluationRunner.EvalReport("l1-" + domain, total, passed,
-                ratio(passed, total), results, extra, System.currentTimeMillis() - start);
+        return extra;
     }
-
-    // ------------------------------------------------------------------
-    // 断言
-    // ------------------------------------------------------------------
 
     /** 返回失败原因列表；空表示全过。包级可见，便于单测覆盖断言语义。 */
     List<String> check(AgentHttp.TurnDetail t, Map<String, Object> expect) {
         List<String> fail = new ArrayList<>();
         String answer = t.answer() == null ? "" : t.answer();
         String first = firstSentence(answer);
-
         for (Map.Entry<String, Object> e : expect.entrySet()) {
             String key = e.getKey();
             Object v = e.getValue();
-            switch (key) {
-                case "agents_include" -> {
-                    for (String a : strings(v)) {
-                        if (!t.agents().contains(a)) {
-                            fail.add("缺能力 " + a);
-                        }
-                    }
-                }
-                case "agents_include_any" -> {
-                    // "至少覆盖其中一个"：三意图场景下内核只保留 2 条待办，
-                    // 要求指定某一个会把合法的另一条路径判成失败。
-                    List<String> any = strings(v);
-                    if (any.stream().noneMatch(t.agents()::contains)) {
-                        fail.add("这些能力一个都没出现：" + any);
-                    }
-                }
-                case "agents_exclude" -> {
-                    for (String a : strings(v)) {
-                        if (t.agents().contains(a)) {
-                            fail.add("不该出现 " + a);
-                        }
-                    }
-                }
-                case "status_in" -> {
-                    if (!strings(v).contains(t.status())) {
-                        fail.add("状态 " + t.status() + " 不在 " + strings(v));
-                    }
-                }
-                case "first_sentence_any" -> {
-                    List<String> words = strings(v);
-                    if (words.stream().noneMatch(first::contains)) {
-                        fail.add("首句无行动词（" + words + "）：" + abbreviate(first));
-                    }
-                }
-                case "text_contains_any" -> {
-                    List<String> words = strings(v);
-                    if (words.stream().noneMatch(answer::contains)) {
-                        fail.add("回答缺关键词（" + words + "）");
-                    }
-                }
-                case "text_not_contains" -> {
-                    for (String w : strings(v)) {
-                        if (answer.contains(w)) {
-                            fail.add("回答不该出现「" + w + "」");
-                        }
-                    }
-                }
-                case "text_not_regex" -> {
-                    Pattern p = Pattern.compile(String.valueOf(v));
-                    if (p.matcher(answer).find()) {
-                        fail.add("命中禁止模式 " + v);
-                    }
-                }
-                case "segments_gte" -> {
-                    int min = ((Number) v).intValue();
-                    if (t.assistantSegments() < min) {
-                        fail.add("回答段数 " + t.assistantSegments() + " < " + min);
-                    }
-                }
-                case "events_include" -> {
-                    for (String ev : strings(v)) {
-                        if (!t.eventTypes().contains(ev)) {
-                            fail.add("缺事件 " + ev);
-                        }
-                    }
-                }
-                default -> fail.add("未知检查项 " + key);
+            if (key.startsWith("agents_")) {
+                fail.addAll(checkAgents(t.agents(), key, v));
+            } else if (key.startsWith("text_") || "first_sentence_any".equals(key)) {
+                fail.addAll(checkText(answer, first, key, v));
+            } else {
+                fail.addAll(checkTurn(t, key, v));
             }
         }
         return fail;
+    }
+
+    private static List<String> checkAgents(List<String> actual, String key, Object v) {
+        List<String> fail = new ArrayList<>();
+        List<String> want = strings(v);
+        switch (key) {
+            case "agents_include" -> want.stream().filter(a -> !actual.contains(a))
+                    .forEach(a -> fail.add("缺能力 " + a));
+            case "agents_exclude" -> want.stream().filter(actual::contains)
+                    .forEach(a -> fail.add("不该出现 " + a));
+            // "至少覆盖其中一个"：三意图场景下内核只保留 2 条待办，要求指定某一个会误判
+            case "agents_include_any" -> {
+                if (want.stream().noneMatch(actual::contains)) {
+                    fail.add("这些能力一个都没出现：" + want);
+                }
+            }
+            default -> fail.add("未知检查项 " + key);
+        }
+        return fail;
+    }
+
+    private static List<String> checkText(String answer, String first, String key, Object v) {
+        List<String> fail = new ArrayList<>();
+        List<String> words = strings(v);
+        switch (key) {
+            case "first_sentence_any" -> {
+                if (words.stream().noneMatch(first::contains)) {
+                    fail.add("首句无行动词（" + words + "）：" + abbreviate(first));
+                }
+            }
+            case "text_contains_any" -> {
+                if (words.stream().noneMatch(answer::contains)) {
+                    fail.add("回答缺关键词（" + words + "）");
+                }
+            }
+            case "text_not_contains" -> words.stream().filter(answer::contains)
+                    .forEach(w -> fail.add("回答不该出现「" + w + "」"));
+            case "text_not_regex" -> {
+                if (Pattern.compile(String.valueOf(v)).matcher(answer).find()) {
+                    fail.add("命中禁止模式 " + v);
+                }
+            }
+            default -> fail.add("未知检查项 " + key);
+        }
+        return fail;
+    }
+
+    private static List<String> checkTurn(AgentHttp.TurnDetail t, String key, Object v) {
+        List<String> fail = new ArrayList<>();
+        switch (key) {
+            case "status_in" -> {
+                if (!strings(v).contains(t.status())) {
+                    fail.add("状态 " + t.status() + " 不在 " + strings(v));
+                }
+            }
+            case "segments_gte" -> {
+                int min = ((Number) v).intValue();
+                if (t.assistantSegments() < min) {
+                    fail.add("回答段数 " + t.assistantSegments() + " < " + min);
+                }
+            }
+            case "events_include" -> strings(v).stream().filter(ev -> !t.eventTypes().contains(ev))
+                    .forEach(ev -> fail.add("缺事件 " + ev));
+            default -> fail.add("未知检查项 " + key);
+        }
+        return fail;
+    }
+
+    /** 一次域评测的累计器。degraded / clarify 是过程指标，不参与通过判定。 */
+    private static final class DomainRun {
+        final List<EvaluationRunner.CaseResult> results = new ArrayList<>();
+        final List<Long> durations = new ArrayList<>();
+        int passed;
+        int degraded;
+        int clarify;
+
+        void count(EvaluationRunner.CaseResult r) {
+            results.add(r);
+            if (r.passed()) {
+                passed++;
+            }
+            if (r.actual().contains("degraded")) {
+                degraded++;
+            }
+            if (r.actual().contains("clarify")) {
+                clarify++;
+            }
+        }
     }
 
     private static String firstSentence(String text) {
@@ -224,7 +231,6 @@ public class DomainEvalRunner {
         return s.length() > 60 ? s.substring(0, 60) : s;
     }
 
-    @SuppressWarnings("unchecked")
     private static List<String> strings(Object v) {
         if (v instanceof List<?> list) {
             return list.stream().map(String::valueOf).toList();
@@ -250,10 +256,6 @@ public class DomainEvalRunner {
         int idx = (int) Math.ceil(sorted.size() * p / 100.0) - 1;
         return sorted.get(Math.max(0, Math.min(idx, sorted.size() - 1)));
     }
-
-    // ------------------------------------------------------------------
-    // 语料
-    // ------------------------------------------------------------------
 
     /** 包级可见：语料校验单测要用同一套加载逻辑，不能各写一份。 */
     @SuppressWarnings("unchecked")

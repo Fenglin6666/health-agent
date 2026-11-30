@@ -10,10 +10,7 @@ import java.sql.Statement;
 import java.util.List;
 
 /**
- * 评测跑批的读写。
- *
- * <p>只解决一件事：<b>这次比上次好还是差</b>。语料存在文件里，不走数据库——
- * 改语料应该走代码评审，而不是在库里改一行没人看得见。
+ * 评测跑批的读写，核心产出是本次与基线的逐例 diff。
  */
 @Repository
 public class EvalRepository {

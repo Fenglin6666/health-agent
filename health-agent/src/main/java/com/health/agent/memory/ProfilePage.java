@@ -4,10 +4,7 @@ import java.time.Instant;
 import java.util.List;
 
 /**
- * 档案页（representations 层）。
- *
- * <p>只写结论与关系，不复制原文——原文在账本和对话记录里，这里放的是"当前状态"。
- * 页与页之间用 {@link Link} 连接，形成一张可导航的档案网，而不是一堆孤立字段。
+ * 档案页（representations 层）：只写当前结论与页间关系，不复制原文。
  */
 public record ProfilePage(
         String key,

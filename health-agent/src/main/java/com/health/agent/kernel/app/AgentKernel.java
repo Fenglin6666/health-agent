@@ -22,11 +22,8 @@ import java.util.function.Consumer;
 /**
  * Agent 内核：一个循环，四个出口。
  *
- * <p>刻意保持"哑"——不含任何医疗知识、prompt、业务判断。所有差异都通过
- * {@link AgentConfig} 注入。这样加一个能力不需要改内核。
- *
- * <p>循环体五步：组装上下文 → 调模型 → 记录 trace → 分发决策 → 观察结果。
- * 严格把"调模型"和"调工具"分成两个阶段，中间留出校验和记录的位置。
+ * <p>刻意保持"哑"——不含任何医疗知识、prompt、业务判断，所有差异通过 {@link AgentConfig} 注入。
+ * 循环体五步：组装上下文 → 调模型 → 记录 trace → 分发决策 → 观察结果。
  */
 public class AgentKernel {
 
@@ -51,14 +48,11 @@ public class AgentKernel {
     }
 
     /**
-     * 带流式出口的运行。
+     * 带流式出口的运行。决策仍是一次性 JSON，最终回答由内核再发一次请求流式生成。
      *
-     * <p>决策仍是一次性 JSON（工具调用必须结构化），但<b>最终回答是流式的</b>：
-     * 模型输出 {@code {"decision":"ANSWER"}} 表示"该回答了"，正文由内核再发一次请求流式生成。
+     * <p>值得多这一次调用：原来答案塞在 JSON 的 text 字段里，用户 4.8 秒什么都看不到；拆开后首字约 2.5 秒。
      *
-     * <p>为什么值得多这一次调用：原来答案塞在 JSON 的 text 字段里，模型必须把整段话生成完、
-     * 再被解析、再一次性发出去——用户 4.8 秒什么都看不到。拆开之后，第一个字约 2.5 秒就到。
-     * 多出来的成本只是"决策那次请求再发一遍上下文"，输入 token 很便宜，延迟却差一倍。
+     * @param onToken 流式出口，逐 token 回调
      */
     public KernelResult run(AgentConfig cfg, Session session, Consumer<String> onToken) {
         return run(cfg, session, onToken,
@@ -68,11 +62,11 @@ public class AgentKernel {
     /**
      * 带预算与步骤回调的运行。
      *
-     * <p>预算是<b>整轮对话</b>的，不是这个 agent 的：调用方扣掉已花的步数再传进来。
-     * 允许 agent 交接之后，如果每个 agent 都拿满自己的步数，A→B→C 的总步数就是三者之和，
-     * 延迟和成本会乘三，还能互相踢皮球踢到超时。
+     * <p>预算是整轮对话的，不是这个 agent 的：调用方扣掉已花的步数再传进来。否则 A→B→C
+     * 各拿满自己的步数，总步数就是三者之和，延迟翻三倍还能互相踢皮球踢到超时。
      *
-     * <p>监听器只负责"喊一声"，内核不认识存储层——落库、推送由实现方决定。
+     * @param budget   本轮剩余预算
+     * @param listener 步骤回调，只负责喊一声；落库、推送由实现方决定
      */
     public KernelResult run(AgentConfig cfg, Session session, Consumer<String> onToken,
                             RunBudget budget, KernelListener listener) {
@@ -88,7 +82,8 @@ public class AgentKernel {
             Decision decision = llm.decide(request);
 
             long elapsed = elapsed(start);
-            tracer.record(cfg.name(), step, decision, elapsed, estimateTokens(request));
+            tracer.record(Tracer.Span.of(cfg.name(), step, decision, elapsed)
+                    .withTokens(estimateTokens(request)));
             listener.onStep(cfg.name(), step, decision, elapsed);
 
             switch (decision) {
@@ -172,53 +167,52 @@ public class AgentKernel {
         );
     }
 
-    /**
-     * 工具执行：先校验后执行，异常不往外抛。
-     *
-     * <p>失败也写回历史，让模型下一轮自己纠错——比硬编码重试灵活。
-     */
+    /** 工具执行：先校验后执行，异常不往外抛。失败也写回历史，让模型下一轮自己纠错。 */
     private void executeTool(Decision.ToolCall call, Session session, String agent, KernelListener listener) {
-        // 两道校验都在执行之前：工具名存在、参数合法。失败也写回历史让模型自纠。
+        ToolCallCtx ctx = new ToolCallCtx(call, session, agent, listener);
         Optional<Tool> found = tools.find(call.tool());
         if (found.isEmpty()) {
-            ToolResult error = ToolResult.error(call.tool(), "unknown tool: " + call.tool()
-                    + "（可用：" + String.join(", ", tools.names()) + "）");
-            session.observe(error);
-            listener.onToolEnd(agent, error);
+            reject(ctx, ToolResult.error(call.tool(), "unknown tool: " + call.tool()
+                    + "（可用：" + String.join(", ", tools.names()) + "）"));
             return;
         }
         Tool tool = found.get();
-
         String checkError = tool.check(call.args());
         if (checkError != null) {
-            ToolResult error = ToolResult.error(tool.name(), "参数不合法：" + checkError);
-            session.observe(error);
-            listener.onToolEnd(agent, error);
+            reject(ctx, ToolResult.error(tool.name(), "参数不合法：" + checkError));
             return;
         }
 
         listener.onToolStart(agent, tool.name(), call.args());
-
         long t0 = System.currentTimeMillis();
         try {
-            // 会话上下文以 "_" 前缀注入工具参数：坐标、用户画像这类信息模型不可能知道，
-            // 让它填只会逼它编。加前缀避免覆盖模型自己给的同名参数。
-            Map<String, Object> merged = new HashMap<>(call.args());
-            session.attributes().forEach((k, v) -> merged.putIfAbsent("_" + k, v));
-
-            ToolResult result = tool.execute(merged);
-            session.observe(result);
-            listener.onToolEnd(agent, result);
-        } catch (RuntimeException e) {
-            ToolResult error = ToolResult.error(tool.name(),
-                    e.getClass().getSimpleName() + ": " + e.getMessage());
-            session.observe(error);
-            listener.onToolEnd(agent, error);
+            runTool(tool, ctx);
         } finally {
             tracer.record(tool.name(), -1, new Decision.ToolCall(tool.name(), call.args()),
-                    System.currentTimeMillis() - t0, 0);
+                    System.currentTimeMillis() - t0);
         }
     }
+
+    /** 会话上下文以 "_" 前缀注入工具参数：坐标、画像这类信息模型不可能知道，让它填只会逼它编。 */
+    private void runTool(Tool tool, ToolCallCtx ctx) {
+        try {
+            Map<String, Object> merged = new HashMap<>(ctx.call().args());
+            ctx.session().attributes().forEach((k, v) -> merged.putIfAbsent("_" + k, v));
+            ToolResult result = tool.execute(merged);
+            ctx.session().observe(result);
+            ctx.listener().onToolEnd(ctx.agent(), result);
+        } catch (RuntimeException e) {
+            reject(ctx, ToolResult.error(tool.name(),
+                    e.getClass().getSimpleName() + ": " + e.getMessage()));
+        }
+    }
+
+    private static void reject(ToolCallCtx ctx, ToolResult error) {
+        ctx.session().observe(error);
+        ctx.listener().onToolEnd(ctx.agent(), error);
+    }
+
+    private record ToolCallCtx(Decision.ToolCall call, Session session, String agent, KernelListener listener) {}
 
     private static long elapsed(long start) {
         return System.currentTimeMillis() - start;

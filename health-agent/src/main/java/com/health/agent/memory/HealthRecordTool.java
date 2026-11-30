@@ -8,12 +8,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 健康档案查询：这个用户**自己**的历史记录。
+ * 健康档案查询：这个用户自己的历史记录。
  *
- * <p>和 `knowledge_search` 的根本区别：那个查的是"医学上怎么说"，这个查的是
- * "**这个人**之前说过什么"。同样是"我能不能吃布洛芬"，有没有"胃溃疡史"是两个答案。
- *
- * <p>用户归属从会话上下文注入（`_owner`），不从参数来——让模型填 owner 等于让它编。
+ * <p>用户归属从会话上下文注入（_owner），不从参数来。
  */
 @Component
 public class HealthRecordTool implements Tool {

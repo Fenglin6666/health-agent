@@ -14,12 +14,9 @@ import org.springframework.stereotype.Component;
 import java.util.List;
 
 /**
- * Librarian：会话结束后把对话整理成结构化事实，写入 append-only 账本。
+ * Librarian：会话结束后把对话整理成结构化事实，写入 append-only 账本，并检出矛盾。
  *
- * <p>对应设计文档的 dreaming（离线整理）。第一版只做"事件抽取 → 写账本"这一件事，
- * 不做档案页聚合、不做矛盾检测——那两件事等账本积累够数据再上。
- *
- * <p>为什么异步：整理要调一次 LLM（1-3 秒），不能让它拖慢用户看到的响应。
+ * <p>异步：整理要调一次 LLM（1-3 秒），不能让它拖慢用户看到的响应。
  */
 @Component
 public class Librarian {
@@ -89,54 +86,51 @@ public class Librarian {
         if (!facts.isArray()) {
             return 0;
         }
-
         int written = 0;
         for (JsonNode f : facts) {
-            FactType type = parseType(f.path("type").asText(""));
-            String key = f.path("key").asText("").trim();
-            double confidence = f.path("confidence").asDouble(0.0);
-            if (type == null || key.isEmpty() || confidence < 0.6) {
-                continue;
+            if (recordFact(session, f)) {
+                written++;
             }
-            String value = f.path("value").asText(key);
-
-            // 先检测再写入：写完再比就分不清哪条是旧的
-            for (Contradiction c : detector.detect(session.scopedUserId(), type, key, value, ledger)) {
-                if (!alreadyOpen(session.scopedUserId(), c)) {
-                    contradictions.save(c);
-                    log.info("contradiction {} {} {} -> {}", c.kind(), key, c.oldValue(), c.newValue());
-                }
-            }
-
-            ledger.append(
-                    session.scopedUserId(),
-                    type,
-                    key,
-                    value,
-                    confidence,
-                    f.path("evidence").asText(""),
-                    "librarian"
-            );
-            written++;
         }
         return written;
     }
 
-    /**
-     * 写习惯层。
-     *
-     * <p>和事实不同，这里<b>不查矛盾、不要求确认、直接覆盖</b>——用户说"以后说话简短点"，
-     * 意思就是"从现在开始"，不需要再问一遍"您之前喜欢详细解释，确认改吗"。
-     * 把偏好当事实处理，会让产品显得迟钝。
-     *
-     * <p>key 走白名单，模型编出来的新字段一律丢弃：不设白名单，习惯表会长出几十个
-     * 同义字段（"沟通风格""说话方式""语气偏好"），既注入不下也没法用。
-     */
+    /** 写一条事实。先检测矛盾再写——写完再比就分不清哪条是旧的。返回是否写入。 */
+    private boolean recordFact(Session session, JsonNode f) {
+        FactType type = parseType(f.path("type").asText(""));
+        String key = f.path("key").asText("").trim();
+        double confidence = f.path("confidence").asDouble(0.0);
+        if (type == null || key.isEmpty() || confidence < 0.6) {
+            return false;
+        }
+        String value = f.path("value").asText(key);
+
+        for (Contradiction c : detector.detect(session.scopedUserId(), type, key, value, ledger)) {
+            if (!alreadyOpen(session.scopedUserId(), c)) {
+                contradictions.save(c);
+                log.info("contradiction {} {} {} -> {}", c.kind(), key, c.oldValue(), c.newValue());
+            }
+        }
+
+        ledger.append(
+                session.scopedUserId(),
+                type,
+                key,
+                value,
+                confidence,
+                f.path("evidence").asText(""),
+                "librarian"
+        );
+        return true;
+    }
+
+    /** 写习惯层。和事实不同：不查矛盾、不要求确认、直接覆盖——用户说"以后简短点"就是从现在开始。 */
     private void writeHabits(Session session, JsonNode node) {
         if (!node.isArray()) {
             return;
         }
         for (JsonNode h : node) {
+            // key 走白名单：不设白名单，习惯表会长出几十个同义字段，既注入不下也没法用
             HabitStore.HabitKey key = HabitStore.HabitKey.of(h.path("key").asText(""));
             String value = h.path("value").asText("").trim();
             if (key == null || value.isEmpty() || value.length() > 100) {

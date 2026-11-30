@@ -3,11 +3,7 @@ package com.health.agent.llm;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
- * 模型接入配置。只放连接信息，不放业务。
- *
- * <p>前缀用 {@code ha.llm} 而不是 {@code llm}：Spring 的 relaxed binding 会把环境变量
- * {@code LLM_API_KEY} 直接映射到 {@code llm.api-key}，而很多宿主环境（IDE、容器、CI）
- * 都注入了这个通用变量名，导致配置被静默覆盖。加一层前缀可以隔离。
+ * 模型接入配置，只放连接信息；前缀用 ha.llm 以隔离通用环境变量。
  */
 @ConfigurationProperties(prefix = "ha.llm")
 public record LlmProperties(
@@ -22,6 +18,7 @@ public record LlmProperties(
         String internalToken
 ) {
     public LlmProperties {
+        // 前缀加 ha. 一层：避免 IDE/容器注入的通用 LLM_API_KEY 被 relaxed binding 静默覆盖配置。
         baseUrl = baseUrl == null || baseUrl.isBlank() ? "https://api.openai.com/v1" : baseUrl;
         modelManager = modelManager == null || modelManager.isBlank() ? "gpt-4o-mini" : modelManager;
         modelExecute = modelExecute == null || modelExecute.isBlank() ? "gpt-4o" : modelExecute;
@@ -31,13 +28,10 @@ public record LlmProperties(
     }
 
     /**
-     * 只有显式开启才走离线桩。
-     *
-     * <p>之前是"没有 api-key 就自动离线"。拆出网关后 core 本来就没有密钥，
-     * 再按密钥判断会让它静默走桩——用户看到一堆模板回答，日志里却没有任何错误。
-     * 现在没配网关也没配密钥，会直接连接失败，这是对的：宁可报错，不要假装能用。
+     * 是否走离线桩，只有显式开启才为 true。
      */
     public boolean isOfflineEffective() {
+        // 只认显式开关：曾按"无密钥即离线"判断，会让缺密钥的 core 静默走桩、日志无错。
         return offline;
     }
 }

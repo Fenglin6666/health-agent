@@ -7,11 +7,10 @@ import java.util.regex.Pattern;
 
 /**
  * 一条红旗规则。
- *
  * @param anyOf      命中其中任意一个词即进入候选
  * @param anyPattern 命中其中任意一个正则即进入候选（处理"吐了一口血"这类变体）
  * @param andAny     还需命中其中任意一个词（空表示不要求）
- * @param ageMax     年龄上限。**age 未知时不排除**——宁可误报，不可漏
+ * @param ageMax     年龄上限，为空时不限制
  */
 public record RedFlag(
         String id,

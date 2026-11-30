@@ -7,13 +7,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 习惯层的 MySQL 实现。
- *
- * <p>用 {@code ON DUPLICATE KEY UPDATE} 而不是"先查再写"：习惯是"最新值有效"，
- * 覆盖是正确语义；而先查再写在并发下会写出两条。
- *
- * <p>这张表<b>刻意没有</b>历史与审计字段。事实需要留痕，偏好不需要——
- * 给偏好加审计只会让"用户说过喜欢简短回答"这种小事变成需要解释的记录。
+ * 习惯层的 MySQL 实现：upsert 覆盖写入，无历史与审计字段。
  */
 public class JdbcHabitStore implements HabitStore {
 

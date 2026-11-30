@@ -7,9 +7,7 @@ import java.util.List;
 import java.util.function.Consumer;
 
 /**
- * 模型调用抽象。业务只依赖这个接口，实现放在 llm 包。
- *
- * <p>这是全系统唯一允许发请求到模型 API 的出口（另一个出口是 knowledge）。
+ * 模型调用抽象；业务只依赖此接口，系统唯一的模型 API 出口，实现在 llm 包。
  */
 public interface LlmClient {
 
@@ -30,11 +28,7 @@ public interface LlmClient {
             double temperature,
             int maxTokens,
             /**
-             * 当轮附带的图片（base64，不带 data: 前缀）。null 表示纯文本。
-             *
-             * <p><b>刻意不进历史</b>：图片只在当轮请求里出现一次，助手给出的解读结论会作为
-             * 普通消息落库。下一轮模型看得到结论、看不到原图——重发原图会让 token 翻倍，
-             * 而结论已经包含了这一轮需要的信息。
+             * 当轮附带图片（base64，无 data: 前缀），null 表示纯文本；刻意不进历史，避免 token 翻倍。
              */
             String imageBase64
     ) {

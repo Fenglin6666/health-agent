@@ -1,10 +1,7 @@
 package com.health.agent.platform.api;
 
 /**
- * 接口层的两类错误。
- *
- * <p>分开定义而不是共用一个 IllegalArgumentException：状态码不同，且
- * "不存在"与"参数非法"混在一起时，调用方只能靠 message 字符串判断。
+ * 接口层的两类错误：404 不存在与 400 参数非法。
  */
 public final class ApiErrors {
 

@@ -13,12 +13,9 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * 内存版账本。开发与测试用；生产实现见 {@link JdbcFactLedger}。
+ * 内存版账本，开发与测试用；生产实现见 {@link JdbcFactLedger}。
  *
- * <p>接口不变，换实现不改调用方——这是"换存储改 1 个文件"的落地方式。
- *
- * <p>不加 {@code @Component}：由 {@code PersistenceConfig} 按数据库可用性决定装配哪个实现，
- * 两个实现都注册成 Bean 会直接冲突。
+ * <p>由 PersistenceConfig 决定装配哪个实现，故不加 {@code @Component}。
  */
 public class InMemoryFactLedger implements FactLedger {
 

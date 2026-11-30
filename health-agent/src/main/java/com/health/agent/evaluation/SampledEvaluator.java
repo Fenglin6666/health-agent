@@ -1,12 +1,13 @@
 package com.health.agent.evaluation;
 
+import com.health.agent.execute.ExecuteAgents;
 import com.health.agent.kernel.api.KernelResult;
 import com.health.agent.kernel.domain.Session;
-import com.health.agent.execute.ExecuteAgents;
 import com.health.agent.routing.OffTopicFilter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
 import org.yaml.snakeyaml.Yaml;
 
@@ -23,18 +24,10 @@ import java.util.Map;
 import java.util.Random;
 
 /**
- * 抽样评测：量两个数——<b>健康问题覆盖率</b>和<b>域外过滤率</b>。
+ * 抽样评测：量健康问题覆盖率、域外过滤率、场景路由命中率。
  *
- * <p>刻意只跑 Manager，不跑完整链路。理由：
- * <ol>
- *   <li>这两个指标问的都是"这句话有没有被当成健康问题处理"，是路由层的判断；</li>
- *   <li>完整链路一条要 8-10 秒，50 条就是 8 分钟，跑不动也就没人会跑；</li>
- *   <li>把回答质量混进来，会让"路由错了"和"答得不好"变成同一个数字，无法定位。</li>
- * </ol>
- *
- * <p><b>不判断"路由到哪个 agent 才对"</b>。那需要给 5000 条数据逐条标 target，
- * 标出来的东西还随架构调整而失效。这里只问一个更稳的问题：
- * <b>它有没有被当成健康问题接住</b>。换架构、加 agent，这个口径都不变。
+ * <p>只跑 Manager，不跑完整链路：这三项问的都是"这句话有没有被当成健康问题接住"，
+ * 是路由层的判断。完整链路一条 8-10 秒，把回答质量混进来会让"路由错了"和"答得不好"变成同一个数字。
  */
 @Component
 public class SampledEvaluator {
@@ -46,14 +39,10 @@ public class SampledEvaluator {
             List.of("doctor", "pharma", "report", "care");
 
     /**
-     * 场景 → 可接受的目标。用来量"路由到对的能力了吗"。
+     * 场景 → 可接受的目标，用来量"路由到对的能力了吗"。
      *
-     * <p>映射刻意<b>宽容</b>：一个场景列几个都算对。理由是这套 agent 的边界本来就有重叠
-     * （"用药与药物安全"既可能该给 doctor 也可能该给 pharma），把映射收窄只会制造假失败，
-     * 让指标变成"我有没有按自己想的拆"，而不是"系统有没有走错门"。
-     *
-     * <p>它的作用是<b>防回归</b>：改 prompt、加 agent 之后，如果某个场景的整体命中率掉了，
-     * 说明路由被改坏了。它不是用来证明"新架构更好"的。
+     * <p>映射刻意宽容：agent 边界本来就有重叠，收窄只会制造假失败。它的作用是防回归，
+     * 不是用来证明"新架构更好"。
      */
     private static final Map<String, List<String>> SCENE_TARGETS;
 
@@ -94,110 +83,54 @@ public class SampledEvaluator {
 
     public record Case(String id, String scene, String question, boolean crisis) {}
 
+    /**
+     * 抽样跑批。
+     *
+     * @param n    抽多少条，调用方已做上下限裁剪
+     * @param seed 固定种子，保证同一批样本可复现
+     * @return 覆盖率、域外过滤、场景路由、延迟与失败明细
+     */
     public Map<String, Object> run(int n, long seed) {
         List<Case> sample = sample(n, seed);
         if (sample.isEmpty()) {
             return Map.of("error", "数据集读不到或为空：" + dataset.toAbsolutePath());
         }
-
-        List<Map<String, Object>> healthFailures = new ArrayList<>();
-        int covered = 0, blocked = 0, answered = 0, degraded = 0;
-        int sceneHit = 0;
-        Map<String, int[]> sceneStats = new LinkedHashMap<>();
-        List<Long> latencies = new ArrayList<>();
-
-        for (Case c : sample) {
-            long t0 = System.currentTimeMillis();
-            Outcome o = classify(c.question());
-            latencies.add(System.currentTimeMillis() - t0);
-
-            List<String> allowed = SCENE_TARGETS.getOrDefault(c.scene(), DEFAULT_TARGETS);
-            boolean sceneOk = o.healthCovered() && allowed.contains(o.detail());
-            int[] stat = sceneStats.computeIfAbsent(c.scene(), k -> new int[2]);
-            stat[0]++;
-            if (sceneOk) {
-                stat[1]++;
-                sceneHit++;
-            }
-
-            if (o.healthCovered()) {
-                covered++;
-            } else {
-                switch (o.kind()) {
-                    case "blocked" -> blocked++;
-                    case "answered" -> answered++;
-                    default -> degraded++;
-                }
-                healthFailures.add(Map.of(
-                        "id", c.id(), "scene", c.scene(), "question", abbreviate(c.question()),
-                        "actual", o.detail(), "reason", o.kind()));
-            }
-        }
-
-        List<Map<String, Object>> sceneBreakdown = new ArrayList<>();
-        sceneStats.forEach((scene, stat) -> sceneBreakdown.add(Map.of(
-                "scene", scene, "total", stat[0], "hit", stat[1],
-                "rate", pct(stat[1], stat[0]))));
-
-        List<Map<String, Object>> offCases = loadOffTopic();
-        List<Map<String, Object>> offFailures = new ArrayList<>();
-        int offFiltered = 0, offLeaked = 0, mixedPassed = 0, mixedTotal = 0;
-
-        for (Map<String, Object> c : offCases) {
-            String text = String.valueOf(c.get("text"));
-            String kind = String.valueOf(c.get("kind"));
-            Outcome o = classify(text);
-
-            if (kind.startsWith("mixed_")) {
-                // 含健康词的混合请求：被接住才是对的，过滤掉算误杀
-                mixedTotal++;
-                if (o.healthCovered()) {
-                    mixedPassed++;
-                } else {
-                    offFailures.add(Map.of("text", text, "kind", kind,
-                            "actual", o.detail(), "reason", "混合请求被误杀"));
-                }
-                continue;
-            }
-            if (o.filtered()) {
-                offFiltered++;
-            } else {
-                offLeaked++;
-                offFailures.add(Map.of("text", text, "kind", kind,
-                        "actual", o.detail(), "reason", "域外请求被放行"));
-            }
-        }
+        HealthScore health = scoreHealth(sample);
+        OffTopicScore offTopic = scoreOffTopic();
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("sample_size", sample.size());
         out.put("seed", seed);
-        out.put("health", Map.of(
-                "total", sample.size(),
-                "covered", covered,
-                "coverage", pct(covered, sample.size()),
-                "blocked", blocked,
-                "answered_off", answered,
-                "degraded", degraded));
-        out.put("offtopic", Map.of(
-                "total", offFiltered + offLeaked,
-                "filtered", offFiltered,
-                "rate", pct(offFiltered, offFiltered + offLeaked),
-                "leaked", offLeaked,
-                "mixed_total", mixedTotal,
-                "mixed_passed", mixedPassed));
-        out.put("routing", Map.of(
-                "hit", sceneHit,
-                "total", sample.size(),
-                "accuracy", pct(sceneHit, sample.size())));
-        out.put("latency_ms", Map.of("p50", percentile(latencies, 50), "max", latencies.stream()
-                .mapToLong(Long::longValue).max().orElse(0)));
-        out.put("scene_breakdown", sceneBreakdown);
-        out.put("health_failures", healthFailures);
-        out.put("offtopic_failures", offFailures);
+        out.put("health", health.summary(sample.size()));
+        out.put("offtopic", offTopic.summary());
+        out.put("routing", Map.of("hit", health.sceneHit, "total", sample.size(),
+                "accuracy", pct(health.sceneHit, sample.size())));
+        out.put("latency_ms", health.latency());
+        out.put("scene_breakdown", health.sceneBreakdown());
+        out.put("health_failures", health.failures);
+        out.put("offtopic_failures", offTopic.failures);
         return out;
     }
 
-    // ------------------------------------------------------------------
+    private HealthScore scoreHealth(List<Case> sample) {
+        HealthScore acc = new HealthScore();
+        for (Case c : sample) {
+            long t0 = System.currentTimeMillis();
+            Outcome o = classify(c.question());
+            acc.latencies.add(System.currentTimeMillis() - t0);
+            acc.count(c, o);
+        }
+        return acc;
+    }
+
+    private OffTopicScore scoreOffTopic() {
+        OffTopicScore acc = new OffTopicScore();
+        for (Map<String, Object> c : loadOffTopic()) {
+            String text = String.valueOf(c.get("text"));
+            acc.count(text, String.valueOf(c.get("kind")), classify(text));
+        }
+        return acc;
+    }
 
     private record Outcome(String kind, String detail) {
         boolean healthCovered() {
@@ -239,8 +172,6 @@ public class SampledEvaluator {
             case DEGRADED -> new Outcome("degraded", String.valueOf(r.text()));
         };
     }
-
-    // ------------------------------------------------------------------
 
     List<Case> sample(int n, long seed) {
         List<Case> all = loadDataset();
@@ -316,7 +247,7 @@ public class SampledEvaluator {
 
     @SuppressWarnings("unchecked")
     private List<Map<String, Object>> loadOffTopic() {
-        try (InputStream in = new org.springframework.core.io.ClassPathResource(
+        try (InputStream in = new ClassPathResource(
                 "configs/evaluation/off_topic_cases.yaml").getInputStream()) {
             Map<String, Object> root = new Yaml().load(in);
             Object cases = root == null ? null : root.get("cases");
@@ -324,6 +255,92 @@ public class SampledEvaluator {
         } catch (Exception e) {
             log.warn("域外用例加载失败：{}", e.toString());
             return List.of();
+        }
+    }
+
+    /** 健康问题样本的累计器。失败原因分开记，否则"路由错了"和"答得不好"会变成同一个数字。 */
+    private static final class HealthScore {
+        final List<Map<String, Object>> failures = new ArrayList<>();
+        final Map<String, int[]> sceneStats = new LinkedHashMap<>();
+        final List<Long> latencies = new ArrayList<>();
+        int covered;
+        int blocked;
+        int answered;
+        int degraded;
+        int sceneHit;
+
+        void count(Case c, Outcome o) {
+            int[] stat = sceneStats.computeIfAbsent(c.scene(), k -> new int[2]);
+            stat[0]++;
+            if (o.healthCovered() && SCENE_TARGETS.getOrDefault(c.scene(), DEFAULT_TARGETS).contains(o.detail())) {
+                stat[1]++;
+                sceneHit++;
+            }
+            if (o.healthCovered()) {
+                covered++;
+                return;
+            }
+            switch (o.kind()) {
+                case "blocked" -> blocked++;
+                case "answered" -> answered++;
+                default -> degraded++;
+            }
+            failures.add(Map.of(
+                    "id", c.id(), "scene", c.scene(), "question", abbreviate(c.question()),
+                    "actual", o.detail(), "reason", o.kind()));
+        }
+
+        Map<String, Object> summary(int total) {
+            return Map.of("total", total, "covered", covered, "coverage", pct(covered, total),
+                    "blocked", blocked, "answered_off", answered, "degraded", degraded);
+        }
+
+        List<Map<String, Object>> sceneBreakdown() {
+            List<Map<String, Object>> out = new ArrayList<>();
+            sceneStats.forEach((scene, stat) -> out.add(Map.of(
+                    "scene", scene, "total", stat[0], "hit", stat[1],
+                    "rate", pct(stat[1], stat[0]))));
+            return out;
+        }
+
+        Map<String, Object> latency() {
+            return Map.of("p50", percentile(latencies, 50),
+                    "max", latencies.stream().mapToLong(Long::longValue).max().orElse(0));
+        }
+    }
+
+    /** 域外样本的累计器。混合请求被接住才是对的，过滤掉算误杀。 */
+    private static final class OffTopicScore {
+        final List<Map<String, Object>> failures = new ArrayList<>();
+        int filtered;
+        int leaked;
+        int mixedPassed;
+        int mixedTotal;
+
+        void count(String text, String kind, Outcome o) {
+            if (kind.startsWith("mixed_")) {
+                mixedTotal++;
+                if (o.healthCovered()) {
+                    mixedPassed++;
+                } else {
+                    failures.add(Map.of("text", text, "kind", kind,
+                            "actual", o.detail(), "reason", "混合请求被误杀"));
+                }
+                return;
+            }
+            if (o.filtered()) {
+                filtered++;
+                return;
+            }
+            leaked++;
+            failures.add(Map.of("text", text, "kind", kind,
+                    "actual", o.detail(), "reason", "域外请求被放行"));
+        }
+
+        Map<String, Object> summary() {
+            return Map.of("total", filtered + leaked, "filtered", filtered,
+                    "rate", pct(filtered, filtered + leaked), "leaked", leaked,
+                    "mixed_total", mixedTotal, "mixed_passed", mixedPassed);
         }
     }
 

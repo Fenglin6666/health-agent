@@ -3,15 +3,7 @@ package com.health.agent.kernel.api;
 import java.util.List;
 
 /**
- * 一次 Agent 运行的配置。全部来自 YAML / 资源文件，不允许硬编码在业务代码里。
- *
- * @param name           agent 名（manager / doctor / pharma / report / care / wellness）
- * @param systemPrompt   系统提示词正文
- * @param maxSteps       内核循环硬上限
- * @param deadlineMs     单次运行的时间预算
- * @param model          模型标识，null 表示用默认
- * @param outputTemplate 输出模板标识（self / public）
- * @param toolNames      允许这个 agent 使用的工具，空表示不给工具
+ * 一次 Agent 运行的配置，全部来自 YAML / 资源文件，不硬编码。
  */
 public record AgentConfig(
         String name,

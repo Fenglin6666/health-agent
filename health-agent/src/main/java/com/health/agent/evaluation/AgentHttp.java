@@ -14,18 +14,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 评测用的服务客户端。
- *
- * <p>评测必须<b>对运行中的服务发真实请求</b>，不能进程内直调——否则测的是类，不是系统。
- * 这条约束的代价是需要一套 HTTP 协议细节（建会话、读完 SSE、取 timeline），
- * 提出来单独放，免得每加一层评测就抄一遍。
- *
- * <p>两个容易踩的坑，这里一次性处理掉：
- * <ol>
- *   <li><b>SSE 必须读完</b>。读一半就关，服务端 {@code turn_end} 不写，timeline 永远停在 running，
- *       评测会看到一堆"卡住"的假失败。</li>
- *   <li><b>timeline 取最后一轮</b>。会话是多轮的，取错了会把上一轮的结果当成本轮。</li>
- * </ol>
+ * 评测用的服务客户端，对运行中的服务发真实请求，而不是进程内直调。
  */
 final class AgentHttp {
 
@@ -68,6 +57,7 @@ final class AgentHttp {
                 .build();
         HttpResponse<InputStream> resp = http.send(req, HttpResponse.BodyHandlers.ofInputStream());
         try (InputStream in = resp.body()) {
+            // 必须读完 SSE，读一半就关服务端不写 turn_end，timeline 会永远停在 running。
             in.readAllBytes();
         }
     }
@@ -83,7 +73,7 @@ final class AgentHttp {
         if (!turns.isArray() || turns.isEmpty()) {
             return new TurnDetail(List.of(), "", "", 0, List.of());
         }
-        JsonNode last = turns.get(turns.size() - 1);
+        JsonNode last = turns.get(turns.size() - 1); // 取最后一轮，取错会把上一轮结果当成本轮。
 
         List<String> agents = new ArrayList<>();
         last.path("agents").forEach(n -> agents.add(n.asText()));

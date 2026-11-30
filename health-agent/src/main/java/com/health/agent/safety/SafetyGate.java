@@ -12,10 +12,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
- * 输出闸门：回答返回前必过，不调模型。
- *
- * <p>命中诊断性表述就改写并附声明——不再区分 self / public 模式。
- * 旧 ADR-13 让 self 模式只记录不改写，结果是"你得了 X"原样给到用户，硬约束形同虚设。
+ * 输出闸门：回答返回前必过，不调模型。命中诊断性表述即改写并附声明。
  */
 @Component
 public class SafetyGate {
@@ -58,10 +55,7 @@ public class SafetyGate {
     }
 
     /**
-     * 边流边改写。只吐出"不可能是任何短语开头"的部分，尾巴留着等下一块。
-     *
-     * <p>固定留 N 个字不够——短语可能正好切在边界上，前半截漏出去就补不回来了。
-     * 这里改成按前缀判断：尾巴只要还是某个短语的前缀，就一个字都不发。
+     * 边流边改写，只吐出"不可能是任何短语开头"的部分，尾巴留到下一块。
      */
     public final class StreamGuard {
 
@@ -119,6 +113,7 @@ public class SafetyGate {
 
         /** 最早的"尾巴仍是某短语前缀"的位置；没有则全发。 */
         private int safeCut() {
+            // 固定留 N 字不够——短语可能切在边界，按"尾巴仍是某短语前缀"判断更稳。
             int n = pending.length();
             for (int i = 0; i < n; i++) {
                 String suffix = pending.substring(i);

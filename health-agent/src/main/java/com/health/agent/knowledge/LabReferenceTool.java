@@ -15,15 +15,9 @@ import java.util.Map;
 /**
  * 检验指标参考查询。
  *
- * <p><b>为什么需要这个工具</b>：报告解读最常被问的是"这个箭头什么意思"，
- * 而回答它需要三样模型记不准的东西——参考范围、偏高偏低各意味着什么、下一步查什么。
- * 让模型凭记忆说范围，它会给一个人均适用的"正常值"，而真实报告单上的范围是这家实验室的。
- *
- * <p><b>能力边界写死在输出里</b>：每次返回都带一句"以报告单上印的范围为准"。
- * 不是免责声明，是因为参考范围真的随仪器和检测方法变——这一句不说，用户会拿我们的数
- * 去质疑自己的报告单。
- *
- * <p>数据在 {@code configs/knowledge/lab_reference.yaml}，改指标不用改代码。
+ * <p>报告解读最常被问"这个箭头什么意思"，回答它需要三样模型记不准的东西：参考范围、
+ * 偏高偏低各意味着什么、下一步查什么。让模型凭记忆说范围，它会给一个人均适用的"正常值"。
+ * 数据在 {@code configs/knowledge/lab_reference.yaml}，改指标不用改代码。
  */
 @Component
 public class LabReferenceTool implements Tool {
@@ -80,12 +74,10 @@ public class LabReferenceTool implements Tool {
     @Override
     public ToolResult execute(Map<String, Object> args) {
         long t0 = System.currentTimeMillis();
-        String query = String.valueOf(args.get("items"));
         StringBuilder sb = new StringBuilder();
-
         int found = 0;
         List<String> missed = new ArrayList<>();
-        for (String raw : query.split("[,，、;；\\s]+")) {
+        for (String raw : String.valueOf(args.get("items")).split("[,，、;；\\s]+")) {
             String name = raw.trim();
             if (name.isEmpty()) {
                 continue;
@@ -96,17 +88,25 @@ public class LabReferenceTool implements Tool {
                 continue;
             }
             found++;
-            sb.append("【").append(hit.get("name")).append("】");
-            if (!hit.get("unit").isBlank()) {
-                sb.append("单位 ").append(hit.get("unit"));
-            }
-            sb.append('\n');
-            sb.append("  参考范围：").append(hit.get("range")).append('\n');
-            sb.append("  偏高：").append(hit.get("high")).append('\n');
-            sb.append("  偏低：").append(hit.get("low")).append('\n');
-            sb.append("  下一步：").append(hit.get("next")).append('\n');
+            appendHit(sb, hit);
         }
+        appendTail(sb, missed, found);
+        return ToolResult.ok(name(), sb.toString().trim(), System.currentTimeMillis() - t0);
+    }
 
+    private static void appendHit(StringBuilder sb, Map<String, String> hit) {
+        sb.append("【").append(hit.get("name")).append("】");
+        if (!hit.get("unit").isBlank()) {
+            sb.append("单位 ").append(hit.get("unit"));
+        }
+        sb.append('\n');
+        sb.append("  参考范围：").append(hit.get("range")).append('\n');
+        sb.append("  偏高：").append(hit.get("high")).append('\n');
+        sb.append("  偏低：").append(hit.get("low")).append('\n');
+        sb.append("  下一步：").append(hit.get("next")).append('\n');
+    }
+
+    private static void appendTail(StringBuilder sb, List<String> missed, int found) {
         if (!missed.isEmpty()) {
             sb.append("（参考表里没有：").append(String.join("、", missed))
                     .append("。这些可以按医学常识解释，但不要编参考范围）\n");
@@ -114,7 +114,6 @@ public class LabReferenceTool implements Tool {
         if (found > 0) {
             sb.append("（参考范围随仪器和检测方法不同，请以报告单上印的范围为准）");
         }
-        return ToolResult.ok(name(), sb.toString().trim(), System.currentTimeMillis() - t0);
     }
 
     /** 先精确匹配名称，再匹配别名，最后做包含匹配——用户很少写全称。 */

@@ -6,17 +6,14 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 矛盾检测：新事实和当前投影对不上时，产出一条待确认项。
+ * 矛盾检测：新事实与当前投影不一致时，产出一条待确认项。
  *
- * <p>只做规则，不调模型。理由是**可解释**：每条矛盾都能说清"依据哪条规则、比的是哪两个值"。
- * 用模型判断"这两句话矛盾吗"，你没法向用户解释为什么，也没法回归测试。
- *
- * <p>检测的时机是"写入前"——写完再比就分不清哪条是旧的。
+ * <p>只做规则、不调模型，且在写入前检测。
  */
 @Component
 public class ContradictionDetector {
 
-    /** 表示"没有"的说法。过敏史里这几种写法都出现过。 */
+    /** 表示"没有"的说法。 */
     private static final List<String> NEGATIONS = List.of("无", "否认", "没有", "阴性", "未见");
 
     /** 表示"已停药"的说法。 */
@@ -97,7 +94,7 @@ public class ContradictionDetector {
         return words.stream().anyMatch(value::contains);
     }
 
-    /** 去掉空白和标点，避免"每天 50 微克"和"每天50微克"被判成两个值。 */
+    /** 去掉空白和标点，避免同义写法被判成两个值。 */
     static String normalize(String value) {
         if (value == null) {
             return "";
@@ -108,18 +105,12 @@ public class ContradictionDetector {
     /**
      * 判断两个值是不是"同一事实的不同说法"。
      *
-     * <p>这条规则是评测逼出来的：第一版只做去空格比较，结果"五年"和"5 年"、
-     * "50μg 每日一次"和"每天50微克"全被报成矛盾。**矛盾检测最大的风险不是漏报，
-     * 是噪声**——用户看三次假警报之后，真的那条也不会看了。
-     *
-     * <p>判据分两步，顺序不能反：
-     * <ol>
-     *   <li>数值必须一致。剂量、年限这类事实，数字变了就是真的变了，
-     *       文本再像也不能放过（"每天50微克" vs "每天100微克"）。</li>
-     *   <li>数值一致时看文本相似度。相似说明只是换了说法，不报。</li>
-     * </ol>
+     * @param a 旧值
+     * @param b 新值
+     * @return 视为同一事实时返回 true
      */
     static boolean equivalent(String a, String b) {
+        // 先比数值、再比文本相似度，顺序不能反；噪声比漏报更伤用户信任。
         String ca = canonical(a);
         String cb = canonical(b);
         if (ca.equals(cb)) {
@@ -131,7 +122,7 @@ public class ContradictionDetector {
         return jaccard(ca, cb) >= 0.6;
     }
 
-    /** 归一化：单位同义、中文数词转阿拉伯、去掉"每日一次"这类冗余。 */
+    /** 归一化：单位同义、中文数词转阿拉伯、去掉冗余量词。 */
     static String canonical(String value) {
         if (value == null) {
             return "";
@@ -146,7 +137,7 @@ public class ContradictionDetector {
         return normalize(s);
     }
 
-    /** 只替换"数词 + 量词"里的数词，避免把"二甲双胍"里的"二"改成 2。 */
+    /** 只替换"数词 + 量词"里的数词，避免误改病名。 */
     private static String chineseDigits(String s) {
         String[] cn = {"一", "二", "三", "四", "五", "六", "七", "八", "九", "十"};
         for (int i = 0; i < cn.length; i++) {
@@ -155,7 +146,7 @@ public class ContradictionDetector {
         return s;
     }
 
-    /** 抽出全部数字串。用 List 而不是 Set：重复的数字也是信息。 */
+    /** 抽出全部数字串；用 List 而非 Set，重复数字也是信息。 */
     private static List<String> numbers(String s) {
         List<String> out = new ArrayList<>();
         var m = java.util.regex.Pattern.compile("\\d+(\\.\\d+)?").matcher(s);

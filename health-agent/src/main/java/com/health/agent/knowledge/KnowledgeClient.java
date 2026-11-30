@@ -17,7 +17,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -45,95 +44,85 @@ public class KnowledgeClient {
     }
 
     public List<Hit> search(String query, int topK) {
-        try {
-            String url = "%s/search?q=%s&top_k=%d".formatted(
-                    baseUrl, URLEncoder.encode(query, StandardCharsets.UTF_8), topK);
-            HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(url))
-                    // 6 秒：远程 embedding 让检索从 80ms 变成 300-800ms（实测）。
-                    // 原来 800ms 的超时会造成"随机无出处"——检索超时被当成没查到，
-                    // 而模型会据此说"我没有可靠资料"。超时值必须覆盖真实 P99。
-                    .timeout(Duration.ofMillis(6000))
-                    .GET()
-                    .build();
-            HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() >= 400) {
-                log.warn("knowledge search http {}", response.statusCode());
-                return List.of();
-            }
-            JsonNode root = mapper.readTree(response.body());
-            List<Hit> hits = new ArrayList<>();
-            for (JsonNode node : root.path("hits")) {
-                JsonNode otcNode = node.path("otc");
-                hits.add(new Hit(
-                        node.path("title").asText(""),
-                        node.path("snippet").asText(""),
-                        node.path("source").asText(""),
-                        // null = 非药品或未标注。调用方必须按"不是 OTC"处理（fail-safe）
-                        otcNode.isBoolean() ? otcNode.asBoolean() : null,
-                        node.path("score").asDouble(0)
-                ));
-            }
-            return hits;
-        } catch (IOException | InterruptedException e) {
-            if (e instanceof InterruptedException) {
-                Thread.currentThread().interrupt();
-            }
-            log.debug("knowledge search unavailable: {}", e.getMessage());
-            return List.of();
-        }
+        String url = "%s/search?q=%s&top_k=%d".formatted(
+                baseUrl, URLEncoder.encode(query, StandardCharsets.UTF_8), topK);
+        return getJson(url).map(KnowledgeClient::toHits).orElse(List.of());
     }
-
-    /**
-     * @param otc True=非处方药，False=处方药，null=非药品或未标注。
-     *            这个字段来自知识库，不是模型判断——"某成分在中国是不是 OTC"
-     *            连同一成分不同剂型都不一样，靠模型记忆必错。
-     */
-    public record Hit(String title, String snippet, String source, Boolean otc, double score) {}
 
     /**
      * 药品结构化字段。查不到时返回 empty——调用方必须如实说"没有资料"，不能编。
+     *
+     * @param name 通用名，不带剂型和商品名
+     * @return 处方属性 + 七项说明书字段
      */
-    public record Drug(String name, String title, String source, boolean otc, String indications,
-                       String dosage, String contraindications, String adverseReactions,
-                       String interactions, String duration, String stopSigns) {}
-
     public Optional<Drug> drug(String name) {
+        String url = "%s/drug?name=%s".formatted(
+                baseUrl, URLEncoder.encode(name, StandardCharsets.UTF_8));
+        return getJson(url)
+                .filter(root -> root.path("found").asBoolean(false))
+                .map(KnowledgeClient::toDrug);
+    }
+
+    /** 发一次 GET，任何失败都返回 empty——知识服务挂了不该让整轮对话崩掉。 */
+    private Optional<JsonNode> getJson(String url) {
         try {
-            String url = "%s/drug?name=%s".formatted(
-                    baseUrl, URLEncoder.encode(name, StandardCharsets.UTF_8));
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(url))
+                    // 6 秒：远程 embedding 让检索从 80ms 变成 300-800ms。超时值必须覆盖真实 P99，
+                    // 否则超时会被当成"没查到"，模型据此说"我没有可靠资料"
                     .timeout(Duration.ofMillis(6000))
                     .GET()
                     .build();
             HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() >= 400) {
-                log.warn("drug http {}", response.statusCode());
+                log.warn("knowledge http {} for {}", response.statusCode(), url);
                 return Optional.empty();
             }
-            JsonNode root = mapper.readTree(response.body());
-            if (!root.path("found").asBoolean(false)) {
-                return Optional.empty();
-            }
-            return Optional.of(new Drug(
-                    root.path("name").asText(""),
-                    root.path("title").asText(""),
-                    root.path("source").asText(""),
-                    root.path("otc").asBoolean(false),
-                    root.path("indications").asText(""),
-                    root.path("adult_dosage").asText(""),
-                    root.path("contraindications").asText(""),
-                    root.path("adverse_reactions").asText(""),
-                    root.path("interactions").asText(""),
-                    root.path("duration").asText(""),
-                    root.path("stop_signs").asText("")));
+            return Optional.of(mapper.readTree(response.body()));
         } catch (IOException | InterruptedException e) {
             if (e instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
             }
-            log.debug("drug lookup unavailable: {}", e.getMessage());
+            log.debug("knowledge unavailable: {}", e.getMessage());
             return Optional.empty();
         }
     }
+
+    private static List<Hit> toHits(JsonNode root) {
+        List<Hit> hits = new ArrayList<>();
+        for (JsonNode node : root.path("hits")) {
+            JsonNode otcNode = node.path("otc");
+            hits.add(new Hit(
+                    node.path("title").asText(""),
+                    node.path("snippet").asText(""),
+                    node.path("source").asText(""),
+                    // null = 非药品或未标注，调用方必须按"不是 OTC"处理（fail-safe）
+                    otcNode.isBoolean() ? otcNode.asBoolean() : null,
+                    node.path("score").asDouble(0)
+            ));
+        }
+        return hits;
+    }
+
+    private static Drug toDrug(JsonNode root) {
+        return new Drug(
+                root.path("name").asText(""),
+                root.path("title").asText(""),
+                root.path("source").asText(""),
+                root.path("otc").asBoolean(false),
+                root.path("indications").asText(""),
+                root.path("adult_dosage").asText(""),
+                root.path("contraindications").asText(""),
+                root.path("adverse_reactions").asText(""),
+                root.path("interactions").asText(""),
+                root.path("duration").asText(""),
+                root.path("stop_signs").asText(""));
+    }
+
+    /** @param otc True=非处方药，False=处方药，null=非药品或未标注。这个字段来自知识库，不是模型判断。 */
+    public record Hit(String title, String snippet, String source, Boolean otc, double score) {}
+
+    public record Drug(String name, String title, String source, boolean otc, String indications,
+                       String dosage, String contraindications, String adverseReactions,
+                       String interactions, String duration, String stopSigns) {}
 }

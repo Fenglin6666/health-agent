@@ -5,8 +5,6 @@ import java.util.Map;
 
 /**
  * 内核决策：四选一，全部结构化，不解析自由文本。
- *
- * <p>这是整个系统唯一的"不确定决策点"。其余环节（规则、检索、校验）都是确定性的。
  */
 public sealed interface Decision
         permits Decision.ToolCall, Decision.Route, Decision.Handoff,
@@ -20,19 +18,13 @@ public sealed interface Decision
     }
 
     /**
-     * 路由到某个 execute。仅 Manager 配置会产出。
-     *
-     * <p>{@code remaining} 是这句话里**主诉求之外、同样明确**的其他诉求。
-     * 没有它，多意图问题只能被答一半——第一个 agent 给出 ANSWER 后整轮就结束了。
-     *
-     * <p>只让 Manager 拆，不让每个 agent 都拆：拆分需要看整句话的全局，而执行中的 agent
-     * 只看到自己那一段上下文，拆出来的东西容易和主诉求重复。执行中的 agent 想补充诉求，
-     * 走 {@link Handoff} 就够了。
+     * 路由到某个 execute，仅 Manager 配置会产出。
      */
     record Route(String target, String intent, double confidence,
                  String contextDigest, Map<String, Object> params,
                  List<Intent> remaining) implements Decision {
         public Route {
+            // 只让 Manager 拆意图：它看得到整句全局；执行中的 agent 只见局部，拆出的诉求易与主诉求重复，补充诉求走 Handoff。
             params = params == null ? Map.of() : Map.copyOf(params);
             remaining = remaining == null ? List.of() : List.copyOf(remaining);
         }
@@ -53,21 +45,12 @@ public sealed interface Decision
     }
 
     /**
-     * 交接给另一个 agent 继续处理。
-     *
-     * <p>和 {@link Route} 的区别只在"谁有权发起"：Route 是 Manager 判断入口，
-     * Handoff 是执行中的 agent 判断"这事我不擅长/还需要别人"。
-     * <b>两者在编排层走同一条路径</b>——目标校验、预算扣减、事件记录都一样，
-     * 所以不要写两套逻辑。
+     * 交接给另一个 agent 继续处理，与 Route 在编排层走同一条路径。
      */
     record Handoff(String target, String reason) implements Decision {}
 
     /**
-     * 信息不足，反问一句。不是失败分支，是正常输出。
-     *
-     * <p>{@code options} 是给用户的候选回答，前端渲染成可点卡片。
-     * 允许为空——模型没给候选时退化成纯文本追问，不影响主链路。
-     * 上限 4 条：超过 4 个选项用户反而更难选。
+     * 信息不足，反问一句；不是失败分支，是正常输出。
      */
     record Clarify(String question, List<String> options) implements Decision {
         public Clarify {

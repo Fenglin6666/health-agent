@@ -18,13 +18,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * MySQL 版账本。
- *
- * <p>写入是"账本 + 投影"两张表，放在同一个事务里：只写账本，当前值就查不到；
- * 只写投影，历史就断了。两张表必须同生共死。
- *
- * <p>投影表可以随时从账本重建（见 {@code rebuildProjection}）——所以它丢了不算数据丢失，
- * 而账本丢了就是真的丢了。这也是为什么账本表不该有 UPDATE 权限。
+ * MySQL 版账本：账本与投影两张表同事务写入，投影可从账本重建。
  */
 public class JdbcFactLedger implements FactLedger {
 
@@ -173,9 +167,7 @@ public class JdbcFactLedger implements FactLedger {
 
     @Override
     public List<Stat> stats(String owner) {
-        // 用 MAX(id) 自连接取"最近一条证据"，而不是 GROUP_CONCAT：
-        // GROUP_CONCAT 受 group_concat_max_len 限制（默认 1024 字节），证据一长就被静默截断，
-        // 而且分隔符要自己挑一个证据里不会出现的字符——这类隐含假设迟早出事。
+        // 用 MAX(id) 自连接取最近一条证据，不用 GROUP_CONCAT：后者受长度限制会静默截断。
         return jdbc.query("""
                         SELECT l.fact_type, l.fact_key, s.records, s.first_seen, s.last_seen, l.evidence
                         FROM fact_ledger l

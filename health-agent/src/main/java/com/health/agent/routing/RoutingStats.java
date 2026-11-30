@@ -8,13 +8,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.LongAdder;
 
 /**
- * 路由统计。
- *
- * <p>口径跟着新架构改了：不再统计"L1/L2/L3 各承接多少"，而是统计
- * <b>有多少消息被挡在模型之外</b>，以及模型最终判成了什么。
- *
- * <p>为什么换口径：旧口径鼓励"让规则多接一点"，那正是错的方向——规则接得越多，
- * 业务判断就越不可靠。新口径只看两件事：拦截是否生效、路由结果分布是否合理。
+ * 路由统计：统计有多少消息被挡在模型之外，以及模型最终判成了什么。
  */
 @Component
 public class RoutingStats {

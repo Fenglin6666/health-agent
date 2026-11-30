@@ -19,9 +19,10 @@ public interface SessionRepository {
     /** 恢复会话（含全部消息）。找不到返回 empty。 */
     Optional<Session> load(String id);
 
-    /** 追加一条消息。实现方必须保证 (sessionId, seq) 幂等。 */
     /**
-     * @param turn 第几轮（从 1 开始）。一次用户输入算一轮，工具结果与回答归同一轮。
+     * 追加一条消息，实现方必须保证 (sessionId, seq) 幂等。
+     *
+     * @param turn 第几轮（从 1 开始），工具结果与回答归同一轮
      */
     void appendMessage(String sessionId, int turn, int seq, Message message);
 
@@ -32,10 +33,11 @@ public interface SessionRepository {
     long count();
 
     /**
-     * 某个租户下某个用户的最近会话。
-     *
-     * <p>给默认实现返回空列表：内存实现拿不到"跨会话"的视图（会话对象由 SessionStore 持有），
-     * 由它自己兜底。这样接口不用为了一个实现类强行加依赖。
+     * 某个租户下某用户的最近会话；默认返回空列表，内存模式由 SessionStore 兜底。
+     * @param tenantId 租户
+     * @param userId 用户
+     * @param limit 条数上限
+     * @return 会话摘要列表
      */
     default List<SessionSummary> listByOwner(String tenantId, String userId, int limit) {
         return List.of();

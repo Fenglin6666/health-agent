@@ -8,10 +8,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 地点查询入口。
- *
- * <p>两个端点分工：`/geocode` 把地址转坐标，`/nearby` 按坐标找店。
- * Agent 走的是工具（place_search），这两个端点是给前端直接用的。
+ * 地点查询入口：/geocode 地址转坐标，/nearby 按坐标找店，供前端直接调用。
  */
 @RestController
 @RequestMapping("/api/v1/places")
@@ -32,7 +29,7 @@ public class PlaceController {
                 ? AmapClient.TYPE_HOSPITAL
                 : AmapClient.TYPE_PHARMACY;
 
-        List<AmapClient.Poi> pois = amap.around(lat, lng, "", type, radius);
+        List<AmapClient.Poi> pois = amap.around(new AmapClient.Point(lat, lng), "", type, radius);
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("kind", kind);

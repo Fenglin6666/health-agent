@@ -26,15 +26,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * 持久化装配。
- *
- * <p><b>默认连不上就启动失败</b>，不自动降级。降级到内存后产生的会话和事实一条都存不下——
- * 那是个"看起来能用"的假状态，比启动失败更危险：用户以为记录下来了。
- *
- * <p>{@code ha.persistence.mode=memory} 是给本地调试用的**显式**开关：改 prompt 不想开
- * Docker 时手动设置，启动日志会明确警告"重启即丢"。自动降级和主动选择是两件事。
- *
- * <p>建表在 {@link SchemaInitializer} 里做，它在容器初始化阶段执行，早于端口开始接收请求。
+ * 持久化装配：默认 JDBC，连不上即启动失败不降级；mode=memory 为显式调试开关。
  */
 @Configuration
 public class PersistenceConfig {

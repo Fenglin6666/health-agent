@@ -13,13 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * 回答反馈入口。
- *
- * <p>这是把用户反馈接进评测闭环的第一环：写进 {@code message_feedback} 之后，
- * ops 可以按 {@code rating=down} 导出 badcase，直接变成 L1 语料。
- *
- * <p>校验顺序刻意是"参数 → 归属 → 落库"：先挡住格式错误（400），
- * 再挡越权（404），最后才写。反过来会出现"参数非法但已写入"的脏数据。
+ * 回答反馈入口：写入 message_feedback，供 ops 按 rating=down 导出 badcase。
  */
 @RestController
 @RequestMapping("/api/v1/feedback")
@@ -50,6 +44,8 @@ public class FeedbackController {
 
         String t = TenantResolver.resolve(tenant);
 
+        // 校验顺序刻意是参数 → 归属 → 落库：先 400 挡格式，再 404 挡越权，
+        // 反过来会出现"参数非法但已写入"的脏数据
         if (req.sessionId() == null || req.sessionId().isBlank()) {
             throw new ApiErrors.BadRequest("sessionId is required");
         }

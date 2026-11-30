@@ -4,10 +4,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * 内存实现，给 {@code ha.persistence.mode=memory} 用。
- *
- * <p>和会话的内存模式一样：重启即丢。它存在的意义是让本地调试不必起 MySQL，
- * 不是给生产用的降级方案。
+ * 内存实现，给 mode=memory 本地调试用；重启即丢，不是生产降级方案。
  */
 public class InMemoryFeedbackRepository implements FeedbackRepository {
 

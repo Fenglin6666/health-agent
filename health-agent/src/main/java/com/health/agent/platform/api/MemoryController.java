@@ -14,17 +14,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 记忆档案与矛盾处理。
- *
- * <p>三个入口对应三件事：
- * <ul>
- *   <li>{@code GET /profile}：看聚合后的档案页（representations）</li>
- *   <li>{@code GET /contradictions}：看待确认项</li>
- *   <li>{@code POST /contradictions/{id}/resolve}：确认或驳回</li>
- * </ul>
- *
- * <p>确认/驳回只改矛盾的状态，**不改账本**——账本记的是"用户说过什么"，
- * 用户确认后如果值需要修正，应该由用户自己再说一遍，产生一条新记录。
+ * 记忆档案与矛盾处理：档案页、待确认矛盾、确认/驳回。
  */
 @RestController
 @RequestMapping("/api/v1/memory")
@@ -95,13 +85,11 @@ public class MemoryController {
     }
 
     /**
-     * 清空患者画像：健康档案（账本 + 投影 + 矛盾）+ 习惯层。
+     * 清空患者画像：账本 + 投影 + 矛盾 + 习惯层，不删对话。
      *
-     * <p><b>只清画像，不删对话</b>。用户说"忘掉我的资料"，指的是那些被抽取出来的结论，
-     * 不是"把我跟你聊过的话也删了"——那是另一个动作，真要做应该单独开一个入口。
-     *
-     * <p>用 DELETE 而不是 POST /clear：它是幂等的删除语义，重复调用结果一样。
-     * 这个接口是账本"只追加不删除"的唯一出口，只能由用户显式触发。
+     * @param tenantId 租户
+     * @param userId   用户
+     * @return 清理结果与清空后的摘要
      */
     @DeleteMapping("/profile")
     public Map<String, Object> clearProfile(

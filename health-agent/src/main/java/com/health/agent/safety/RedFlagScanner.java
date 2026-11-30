@@ -15,10 +15,6 @@ import java.util.Optional;
 
 /**
  * 红旗扫描器：每轮输入全量扫，不依赖科室分类，成本 &lt; 1ms。
- *
- * <p>为什么独立于意图识别：科室分片越高效，漏检越安静。"上腹痛"会被判成消化内科，
- * 但下壁心梗就表现为上腹痛——追问也问不出来，患者只会说"就是胃疼"。
- * 这条通道是唯一不依赖分类准确率的安全网。
  */
 @Component
 public class RedFlagScanner {
@@ -47,6 +43,7 @@ public class RedFlagScanner {
     }
 
     public Optional<RedFlag> scan(String input, Integer age) {
+        // 不依赖科室分类：分片越准漏检越安静（上腹痛可能是下壁心梗），这是最后的安全网。
         for (RedFlag flag : flags) {
             if (flag.matches(input, age)) {
                 log.warn("red flag hit: {}", flag.id());

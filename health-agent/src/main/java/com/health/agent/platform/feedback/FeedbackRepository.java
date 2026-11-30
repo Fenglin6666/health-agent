@@ -1,10 +1,7 @@
 package com.health.agent.platform.feedback;
 
 /**
- * 反馈存储端口。
- *
- * <p>只有写和计数，没有"按用户查反馈"——那属于运营侧（ops），
- * 不该出现在在线链路的依赖里。需要看数据时直接查库或走 ops。
+ * 反馈存储端口：只有写和计数，按用户查询反馈属于 ops 侧，不在此依赖里。
  */
 public interface FeedbackRepository {
 

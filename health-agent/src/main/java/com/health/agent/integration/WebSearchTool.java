@@ -20,20 +20,12 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 联网搜索（药品 Agent 专用）。
+ * 联网搜索（药品 Agent 专用）。知识库是快照，说明书修订、召回、集采都不会自动进库。
  *
- * <p><b>它存在的理由</b>：知识库是快照。药监局发新说明书、药品召回、集采换规格，
- * 这些都不会自动进库。用户问"这个药是不是被召回了""国内现在还有这个剂型吗"，
- * 本地库答不了，只能联网。
+ * <p>硬约束：输出里每条都附 URL，没有 URL 的结果直接丢弃——查不到来源的药品信息比没有更危险。
+ * 没配 key 时明确告诉模型"联网不可用，不要凭记忆补"，不静默返回空：空结果会被当成"网上也查不到"。
  *
- * <p><b>硬约束：必须带出处</b>。输出里每条都附 URL，没有 URL 的结果直接丢弃——
- * 一条查不到来源的药品信息，比没有信息更危险。模型看到没有 URL 的结果也不会引用。
- *
- * <p><b>没配 key 时的行为</b>：明确告诉模型"联网不可用，不要凭记忆补"。
- * 不静默返回空——空结果会被模型当成"网上也查不到"，而真相是我们没连上网。
- *
- * <p>接口契约按 Tavily 的格式实现（POST /search，body 带 api_key/query，
- * 返回 results[].title/url/content）。换供应商只需要改 {@code ha.search.endpoint} 和这里的解析。
+ * <p>接口契约按 Tavily 格式实现，换供应商只需改 {@code ha.search.endpoint} 和这里的解析。
  */
 @Component
 public class WebSearchTool implements Tool {
@@ -88,39 +80,46 @@ public class WebSearchTool implements Tool {
     public ToolResult execute(Map<String, Object> args) {
         long t0 = System.currentTimeMillis();
         String query = String.valueOf(args.get("query")).trim();
-
         if (key == null || key.isBlank()) {
-            return ToolResult.ok(name(),
-                    "（联网搜索未配置，查不到实时信息。这一点要如实告诉用户，"
-                            + "只能给知识库里已有的内容，不要凭记忆补药品的时效信息。）",
-                    System.currentTimeMillis() - t0);
+            return done(t0, "（联网搜索未配置，查不到实时信息。这一点要如实告诉用户，"
+                    + "只能给知识库里已有的内容，不要凭记忆补药品的时效信息。）");
         }
-
         try {
-            Map<String, Object> body = new LinkedHashMap<>();
-            body.put("api_key", key);
-            body.put("query", query);
-            body.put("max_results", 5);
-            body.put("search_depth", "basic");
-
-            HttpRequest req = HttpRequest.newBuilder(URI.create(endpoint))
-                    .timeout(Duration.ofSeconds(12))
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(
-                            mapper.writeValueAsString(body), StandardCharsets.UTF_8))
-                    .build();
-            HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            if (resp.statusCode() / 100 != 2) {
-                log.warn("web search http {}: {}", resp.statusCode(), abbreviate(resp.body()));
-                return ToolResult.ok(name(), "（联网搜索暂时不可用，按本地知识回答并说明这一点）",
-                        System.currentTimeMillis() - t0);
-            }
-            return ToolResult.ok(name(), render(resp.body()), System.currentTimeMillis() - t0);
+            String body = post(query);
+            return body == null
+                    ? done(t0, "（联网搜索暂时不可用，按本地知识回答并说明这一点）")
+                    : done(t0, render(body));
         } catch (Exception e) {
             log.warn("web search failed: {}", e.toString());
-            return ToolResult.ok(name(), "（联网搜索失败：" + e.getClass().getSimpleName()
-                    + "。按本地知识回答并说明这一点）", System.currentTimeMillis() - t0);
+            return done(t0, "（联网搜索失败：" + e.getClass().getSimpleName()
+                    + "。按本地知识回答并说明这一点）");
         }
+    }
+
+    /** 发一次搜索请求。非 2xx 返回 null，由调用方决定怎么措辞。 */
+    private String post(String query) throws Exception {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("api_key", key);
+        body.put("query", query);
+        body.put("max_results", 5);
+        body.put("search_depth", "basic");
+
+        HttpRequest req = HttpRequest.newBuilder(URI.create(endpoint))
+                .timeout(Duration.ofSeconds(12))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(
+                        mapper.writeValueAsString(body), StandardCharsets.UTF_8))
+                .build();
+        HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        if (resp.statusCode() / 100 != 2) {
+            log.warn("web search http {}: {}", resp.statusCode(), abbreviate(resp.body()));
+            return null;
+        }
+        return resp.body();
+    }
+
+    private ToolResult done(long t0, String text) {
+        return ToolResult.ok(name(), text, System.currentTimeMillis() - t0);
     }
 
     private String render(String raw) throws Exception {

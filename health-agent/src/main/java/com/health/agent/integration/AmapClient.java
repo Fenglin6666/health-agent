@@ -57,12 +57,12 @@ public class AmapClient {
         return key != null && !key.isBlank();
     }
 
-    /** 周边搜索。lat/lng 是 GCJ-02 坐标（高德坐标系）。 */
-    public List<Poi> around(double lat, double lng, String keywords, String type, int radius) {
+    /** 周边搜索。坐标是 GCJ-02（高德坐标系）。 */
+    public List<Poi> around(Point point, String keywords, String type, int radius) {
         if (!available()) {
             return List.of();
         }
-        String location = "%.6f,%.6f".formatted(lng, lat);
+        String location = "%.6f,%.6f".formatted(point.lng(), point.lat());
         String url = "%s/place/around?key=%s&location=%s&radius=%d&offset=10&page=1&extensions=all".formatted(
                 BASE, key, location, Math.min(Math.max(radius, 500), 50000));
         if (keywords != null && !keywords.isBlank()) {
@@ -91,6 +91,9 @@ public class AmapClient {
         }
         return pois;
     }
+
+    /** GCJ-02 坐标点。 */
+    public record Point(double lat, double lng) {}
 
     /** 地址 → 经纬度。用户说"朝阳区望京"时用。 */
     public Optional<Geo> geocode(String address) {

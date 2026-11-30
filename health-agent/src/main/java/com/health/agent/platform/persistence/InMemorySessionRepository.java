@@ -6,10 +6,7 @@ import com.health.agent.kernel.domain.Session;
 import java.util.Optional;
 
 /**
- * 内存实现。没有持久化时用它，行为和改造前一致。
- *
- * <p>{@link #load} 永远返回 empty：会话对象本身由 {@code SessionStore} 的缓存持有，
- * 进程重启就没了——这正是"内存模式"的含义。
+ * 内存实现：无持久化时使用，load 永远返回 empty，会话由 SessionStore 缓存持有。
  */
 public class InMemorySessionRepository implements SessionRepository {
 

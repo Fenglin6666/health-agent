@@ -12,13 +12,7 @@ import javax.sql.DataSource;
 import java.sql.Connection;
 
 /**
- * 建表 + 连接探测。
- *
- * <p>跑在容器初始化阶段（{@code @PostConstruct}），早于 Web 端口开始接收请求——
- * 所以不存在"请求进来时表还没建好"的窗口。
- *
- * <p>连不上直接抛异常，让 Spring 的启动流程失败。**这是有意的**：一个连不上数据库的
- * 健康助手，能做的只有把用户的话记到内存里然后丢掉。与其跑起来骗人，不如起不来。
+ * 建表 + 连接探测：容器初始化时执行，连不上直接让启动失败。
  */
 @Component
 public class SchemaInitializer {
@@ -51,11 +45,7 @@ public class SchemaInitializer {
     }
 
     /**
-     * 增量迁移。
-     *
-     * <p>schema.sql 用的是 CREATE TABLE IF NOT EXISTS，对<b>已存在的表</b>加列不生效。
-     * 老库升级上来会缺列，运行时报 "Unknown column"——所以补这一步：
-     * 先查 information_schema，再决定要不要 ALTER（MySQL 8 不支持 ADD COLUMN IF NOT EXISTS）。
+     * 增量迁移：给已存在的表补列，MySQL 8 不支持 ADD COLUMN IF NOT EXISTS。
      */
     private void migrate(Connection conn) {
         ensureColumn(conn, "message", "turn",

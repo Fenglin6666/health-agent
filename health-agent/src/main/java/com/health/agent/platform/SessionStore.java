@@ -18,13 +18,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 会话缓存 + 持久化。
- *
- * <p>进程内缓存是必须的：{@link Session} 是可变对象，同一个会话的并发请求要看到同一份状态。
- * 缓存只是"热数据"，冷数据从 {@link SessionRepository} 恢复。
- *
- * <p>缓存有 6 小时空闲淘汰：会话本身不限轮次、也不限时长，但内存里的副本不能无限留着。
- * 淘汰后下一次访问会从库里重新加载——这也是持久化存在的意义。
+ * 会话缓存 + 持久化：缓存热数据、6 小时空闲淘汰，冷数据从 SessionRepository 恢复。
  */
 @Component
 public class SessionStore {
@@ -98,10 +92,11 @@ public class SessionStore {
     }
 
     /**
-     * 某租户某用户的最近会话。
-     *
-     * <p>优先查库（重启后也能列出来）；库里没有时退回内存缓存——
-     * 内存模式下 {@link SessionRepository} 拿不到会话对象，只能由缓存兜底。
+     * 某租户某用户的最近会话：优先查库，库里没有时退回内存缓存兜底。
+     * @param tenantId 租户
+     * @param userId 用户
+     * @param limit 条数上限
+     * @return 会话摘要列表
      */
     public List<SessionSummary> list(String tenantId, String userId, int limit) {
         int n = Math.max(1, Math.min(limit, 50));

@@ -3,14 +3,7 @@ package com.health.agent.llm;
 import java.util.regex.Pattern;
 
 /**
- * 识别模型把内部工具调用协议漏进正文的情况。
- *
- * <p>DeepSeek-V4 有原生的 DSML 标记（{@code <｜｜DSML｜｜tool_calls>}）。本项目不走 API
- * 原生 tools 参数，但 prompt 里有工具清单，模型仍会按 tokenizer 的固有模式吐出来。
- * 实测形态会退化：带空格、半角竖线，例如 {@code < || DSML || parameter>}。
- *
- * <p>靠 prompt 抑制无效——DSML 是 tokenizer 层面的模式，不是指令能关的。所以只能在
- * 出口识别：识别到就说明这次响应不是"回答"，而是"没走通的工具调用"，不能当文本发给用户。
+ * 识别模型把内部工具调用协议（DSML 标记）漏进正文的情况。
  */
 final class ProtocolMarkup {
 
@@ -23,6 +16,7 @@ final class ProtocolMarkup {
     }
 
     static boolean present(CharSequence text) {
+        // prompt 抑制无效——DSML 是 tokenizer 层面模式；只能在出口识别，命中即视为未走通的工具调用。
         return text != null && DSML.matcher(text).find();
     }
 }

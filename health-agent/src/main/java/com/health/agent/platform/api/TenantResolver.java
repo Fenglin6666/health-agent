@@ -3,14 +3,7 @@ package com.health.agent.platform.api;
 import com.health.agent.kernel.domain.Session;
 
 /**
- * 租户解析。
- *
- * <p>抽成独立类而不是每个 Controller 各写一遍：租户校验是安全边界，
- * 复制粘贴之后只要有一处漏了格式校验，那一处就成了注入入口。
- *
- * <p><b>当前只有 header 一种来源，没有认证——header 可伪造。</b>
- * 这里能做的是格式校验（防注入）+ 所有查询带租户条件（防漏过滤）。
- * 真正的身份校验要等接入认证后补，届时 header 只保留本地开发用。
+ * 租户解析：header 缺失时用默认租户，否则做格式校验。
  */
 public final class TenantResolver {
 
@@ -18,6 +11,7 @@ public final class TenantResolver {
     }
 
     public static String resolve(String header) {
+        // header 可伪造，这里只做格式校验防注入，真正的身份校验等接入认证后再补
         if (header == null || header.isBlank()) {
             return Session.DEFAULT_TENANT;
         }

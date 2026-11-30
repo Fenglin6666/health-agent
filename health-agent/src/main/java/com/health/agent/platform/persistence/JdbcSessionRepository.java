@@ -11,16 +11,7 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * MySQL 实现。
- *
- * <p>三个刻意的选择：
- * <ol>
- *   <li><b>消息写入失败不抛异常</b>，只记日志。用户正在等回答，一次 INSERT 失败不该让对话崩掉；
- *       但也不能静默，所以异常在这里被吞并记录，而不是在 domain 层。</li>
- *   <li><b>INSERT IGNORE + (session_id, seq) 唯一键</b>：重试不会插出重复对话。
- *       用自增 id 判重是不够的——重试会拿到新的 id。</li>
- *   <li><b>没有 UPDATE 消息的方法</b>：历史不可变。</li>
- * </ol>
+ * MySQL 实现：消息写入失败只记日志不抛，历史不可变（无更新方法）。
  */
 public class JdbcSessionRepository implements SessionRepository {
 
@@ -79,6 +70,7 @@ public class JdbcSessionRepository implements SessionRepository {
     @Override
     public void appendMessage(String sessionId, int turn, int seq, Message message) {
         try {
+            // INSERT IGNORE + (session_id, seq) 唯一键，重试不会插出重复；自增 id 判重不可靠
             jdbc.update("""
                             INSERT IGNORE INTO message (session_id, turn, seq, role, name, content)
                             VALUES (?, ?, ?, ?, ?, ?)

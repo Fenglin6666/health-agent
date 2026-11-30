@@ -11,14 +11,13 @@ import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
- * 档案页聚合器。
+ * 档案页聚合器：把账本投影（当前值）+ 统计（次数、首末时间）拼成可读的档案页。
  *
- * <p>输入是账本投影（当前值）+ 统计（记录次数、首末时间），输出是可读的档案页。
- * 页面关系来自 {@code configs/memory/pages.yaml}——加一页不改代码。
- *
- * <p>刻意<b>不缓存</b>：两次 SQL 就能算完，缓存反而引入"档案页过期"这种难查的问题。
+ * <p>页面关系来自 {@code configs/memory/pages.yaml}，加一页不改代码。刻意不缓存：
+ * 两次 SQL 就能算完，缓存反而引入"档案页过期"这种难查的问题。
  */
 @Component
 public class ProfileAggregator {
@@ -32,14 +31,31 @@ public class ProfileAggregator {
     }
 
     public List<ProfilePage> build(String owner) {
-        Map<FactType, List<FactLedger.Value>> snapshot = ledger.snapshot(owner);
+        Map<FactType, List<ProfilePage.Entry>> entriesByType =
+                collectEntries(ledger.snapshot(owner), statsByKey(owner));
+
+        List<ProfilePage> pages = new ArrayList<>();
+        for (PageSpec spec : specs) {
+            List<ProfilePage.Entry> entries = entriesByType.get(spec.type());
+            if (entries != null) {
+                pages.add(pageOf(spec, entries, entriesByType));
+            }
+        }
+        return pages;
+    }
+
+    private Map<String, FactLedger.Stat> statsByKey(String owner) {
         Map<String, FactLedger.Stat> stats = new HashMap<>();
         for (FactLedger.Stat s : ledger.stats(owner)) {
             stats.put(s.type().name() + "|" + s.key(), s);
         }
+        return stats;
+    }
 
-        // 先算哪些页非空，链接只连到真实存在的页——指向空页的链接是噪声
-        Map<FactType, List<ProfilePage.Entry>> entriesByType = new EnumMap<>(FactType.class);
+    /** 只收非空的页：链接只连到真实存在的页，指向空页的链接是噪声。 */
+    private Map<FactType, List<ProfilePage.Entry>> collectEntries(
+            Map<FactType, List<FactLedger.Value>> snapshot, Map<String, FactLedger.Stat> stats) {
+        Map<FactType, List<ProfilePage.Entry>> out = new EnumMap<>(FactType.class);
         for (PageSpec spec : specs) {
             List<FactLedger.Value> values = snapshot.get(spec.type());
             if (values == null || values.isEmpty()) {
@@ -47,43 +63,42 @@ public class ProfileAggregator {
             }
             List<ProfilePage.Entry> entries = new ArrayList<>();
             for (FactLedger.Value v : values) {
-                FactLedger.Stat s = stats.get(spec.type().name() + "|" + v.key());
-                entries.add(new ProfilePage.Entry(
-                        v.key(),
-                        v.value(),
-                        s == null ? 1 : s.records(),
-                        s == null ? v.updatedAt() : s.firstSeen(),
-                        s == null ? v.updatedAt() : s.lastSeen(),
-                        s == null ? "" : s.latestEvidence()));
+                entries.add(entryOf(v, stats.get(spec.type().name() + "|" + v.key())));
             }
-            entriesByType.put(spec.type(), entries);
+            out.put(spec.type(), entries);
         }
+        return out;
+    }
 
-        List<ProfilePage> pages = new ArrayList<>();
-        for (PageSpec spec : specs) {
-            List<ProfilePage.Entry> entries = entriesByType.get(spec.type());
-            if (entries == null) {
+    private static ProfilePage.Entry entryOf(FactLedger.Value v, FactLedger.Stat s) {
+        return new ProfilePage.Entry(
+                v.key(),
+                v.value(),
+                s == null ? 1 : s.records(),
+                s == null ? v.updatedAt() : s.firstSeen(),
+                s == null ? v.updatedAt() : s.lastSeen(),
+                s == null ? "" : s.latestEvidence());
+    }
+
+    private ProfilePage pageOf(PageSpec spec, List<ProfilePage.Entry> entries,
+                               Map<FactType, List<ProfilePage.Entry>> entriesByType) {
+        List<ProfilePage.Link> links = new ArrayList<>();
+        for (LinkSpec link : spec.links()) {
+            if (!entriesByType.containsKey(link.type())) {
                 continue;
             }
-            List<ProfilePage.Link> links = new ArrayList<>();
-            for (LinkSpec link : spec.links()) {
-                if (!entriesByType.containsKey(link.type())) {
-                    continue;
-                }
-                PageSpec target = specOf(link.type());
-                links.add(new ProfilePage.Link(
-                        pageKey(link.type()),
-                        target == null ? link.type().name() : target.title(),
-                        link.relation()));
-            }
-            Instant updated = entries.stream()
-                    .map(ProfilePage.Entry::lastSeen)
-                    .filter(java.util.Objects::nonNull)
-                    .max(Instant::compareTo)
-                    .orElse(Instant.now());
-            pages.add(new ProfilePage(pageKey(spec.type()), spec.title(), spec.type(), entries, links, updated));
+            PageSpec target = specOf(link.type());
+            links.add(new ProfilePage.Link(
+                    pageKey(link.type()),
+                    target == null ? link.type().name() : target.title(),
+                    link.relation()));
         }
-        return pages;
+        Instant updated = entries.stream()
+                .map(ProfilePage.Entry::lastSeen)
+                .filter(Objects::nonNull)
+                .max(Instant::compareTo)
+                .orElse(Instant.now());
+        return new ProfilePage(pageKey(spec.type()), spec.title(), spec.type(), entries, links, updated);
     }
 
     private PageSpec specOf(FactType type) {
