@@ -13,7 +13,7 @@
 └── pom.xml               父 POM
 ```
 
-研发过程按五阶段推进：意图 → 行为 → 结构 → 实现 → 对账。项目知识在 [`.agents/`](.agents/)，每次会话先读 `intent/goal.md` 和 `work/current.md`。
+研发过程按五阶段推进：意图 → 行为 → 结构 → 实现 → 对账。项目知识在 [`.agents/`](.agents/)，每次会话先读 `intent/goal.md` 和 `work/current.md`；流程本身在 [`flow/`](flow/README.md)，按需查阅。
 
 代码和过程产物分开管，是因为两者的读者和变更节奏不同：代码按提交走，过程产物按阶段走。
 
