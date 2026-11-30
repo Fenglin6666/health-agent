@@ -10,6 +10,7 @@
     goal.md                  # ① 目标、不做什么、硬约束
     glossary.md              # ① 术语表，② 填实
     behaviors/B-001.md       # ② 行为契约 = 测试规格
+    evals/catalog.md         # ② 评测契约 = 语料目录 + 判据 + 跑法
     structure/
       overview.md            # ③ 模块清单、依赖方向
       stack.md               # ③ 选型 + 为什么不是别的

@@ -27,7 +27,7 @@ class L1CorpusTest {
             "status_in", "first_sentence_any", "text_contains_any",
             "text_not_contains", "text_not_regex", "segments_gte", "events_include");
 
-    private final DomainEvalRunner runner = new DomainEvalRunner(null);
+    private final DomainEvalRunner runner = new DomainEvalRunner(null, null);
 
     @Test
     void every_domain_loads_and_has_unique_ids() {

@@ -14,7 +14,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -39,14 +38,17 @@ public class EvaluationRunner {
     private final RedFlagScanner redFlags;
     private final KnowledgeClient knowledge;
     private final EvalRepository evalRepo;
+    private final EvalSnapshot snapshot;
     private final ObjectMapper mapper = new ObjectMapper();
     /** 协议细节（建会话 / 读完 SSE / 取 timeline）抽到 AgentHttp，路由与域评测共用。 */
     private final AgentHttp agentHttp = new AgentHttp();
 
-    public EvaluationRunner(RedFlagScanner redFlags, KnowledgeClient knowledge, EvalRepository evalRepo) {
+    public EvaluationRunner(RedFlagScanner redFlags, KnowledgeClient knowledge, EvalRepository evalRepo,
+                            EvalSnapshot snapshot) {
         this.redFlags = redFlags;
         this.knowledge = knowledge;
         this.evalRepo = evalRepo;
+        this.snapshot = snapshot;
     }
 
     /**
@@ -63,8 +65,9 @@ public class EvaluationRunner {
         long start = System.currentTimeMillis();
         // 2. 语料、基线、runId 先定下来，后面每条用例都挂在这上面
         List<RouteCase> cases = loadRouteCases(corpus);
-        Long base = baselineId != null ? baselineId : evalRepo.latestRun("route", -1L);
-        long runId = evalRepo.startRun("route", snapshot(), base);
+        String snapshotKey = snapshot.of();
+        Long base = baselineId != null ? baselineId : evalRepo.latestRun("route", snapshotKey, -1L);
+        long runId = evalRepo.startRun("route", snapshotKey, base);
 
         // 3. 逐条跑，稳定通过和至少一次通过分开数，单次通过率会骗人
         List<CaseResult> results = new ArrayList<>();
@@ -175,13 +178,7 @@ public class EvaluationRunner {
         }
     }
 
-    /** 跑批快照：用于事后定位"当时是什么配置跑的"。 */
-    private String snapshot() {
-        return "ts=" + Instant.now();
-    }
-
-    /**
-     * 一条路由用例。
+    /** 一条路由用例。
      *
      * @param expect       要求经过的能力，为空表示只要求有响应
      * @param allowClarify 这轮允许以追问收尾。哪些用例允许必须写在语料里，不能全局放宽

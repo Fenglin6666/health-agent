@@ -15,7 +15,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class DomainEvalRunnerTest {
 
-    private final DomainEvalRunner runner = new DomainEvalRunner(null);
+    private final DomainEvalRunner runner = new DomainEvalRunner(null, null);
 
     private static AgentHttp.TurnDetail turn(List<String> agents, String status, String answer, int segments) {
         return new AgentHttp.TurnDetail(agents, status, answer, segments, List.of("turn_start", "answer", "turn_end"));

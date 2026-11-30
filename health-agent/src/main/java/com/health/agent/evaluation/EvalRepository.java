@@ -54,11 +54,16 @@ public class EvalRepository {
                 total, passed, runId);
     }
 
-    /** 同一语料集上一次跑批的 id，作为本次基线。 */
-    public Long latestRun(String setName, long excludeRunId) {
+    /**
+     * 同一语料集、同一快照的上一次跑批，作为本次基线。
+     *
+     * <p>必须按 snapshot 过滤：换了模型或改了 prompt 之后，旧跑批比的是另一套配置，
+     * 拿它当基线会把"配置变了"记成"退步了"。
+     */
+    public Long latestRun(String setName, String snapshot, long excludeRunId) {
         List<Long> ids = jdbc.queryForList(
-                "SELECT id FROM eval_run WHERE set_name=? AND id<>? AND finished_at IS NOT NULL "
-                        + "ORDER BY id DESC LIMIT 1", Long.class, setName, excludeRunId);
+                "SELECT id FROM eval_run WHERE set_name=? AND snapshot=? AND id<>? AND finished_at IS NOT NULL "
+                        + "ORDER BY id DESC LIMIT 1", Long.class, setName, snapshot, excludeRunId);
         return ids.isEmpty() ? null : ids.get(0);
     }
 

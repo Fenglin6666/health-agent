@@ -5,7 +5,6 @@ import org.springframework.stereotype.Component;
 import org.yaml.snakeyaml.Yaml;
 
 import java.io.InputStream;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -31,9 +30,11 @@ public class DomainEvalRunner {
 
     private final AgentHttp agentHttp = new AgentHttp();
     private final EvalRepository evalRepo;
+    private final EvalSnapshot snapshot;
 
-    public DomainEvalRunner(EvalRepository evalRepo) {
+    public DomainEvalRunner(EvalRepository evalRepo, EvalSnapshot snapshot) {
         this.evalRepo = evalRepo;
+        this.snapshot = snapshot;
     }
 
     /**
@@ -48,8 +49,9 @@ public class DomainEvalRunner {
         // 1. 定下这次跑批的身份与基线，报告结尾要能对上
         long start = System.currentTimeMillis();
         String setName = "l1-" + domain;
-        Long base = resolveBaseline(setName, baseline);
-        long runId = evalRepo.startRun(setName, "ts=" + Instant.now(), base);
+        String snapshotKey = snapshot.of();
+        Long base = resolveBaseline(setName, snapshotKey, baseline);
+        long runId = evalRepo.startRun(setName, snapshotKey, base);
 
         // 2. 逐条跑用例，结果和耗时都收进同一个累计器
         DomainRun acc = new DomainRun();
@@ -65,9 +67,10 @@ public class DomainEvalRunner {
                 System.currentTimeMillis() - start);
     }
 
-    private Long resolveBaseline(String setName, Long baseline) {
+    private Long resolveBaseline(String setName, String snapshotKey, Long baseline) {
+        // 1. 显式传 0 表示"作废基线，这一跑只建新基线"
         if (baseline == null) {
-            return evalRepo.latestRun(setName, -1L);
+            return evalRepo.latestRun(setName, snapshotKey, -1L);
         }
         return baseline == 0 ? null : baseline;
     }
