@@ -1,6 +1,6 @@
 # 评测
 
-> [返回 README](../README.md) · 相关：[接口](api.md) · 规程：[`.agents/rules/evals.md`](../.agents/rules/evals.md) · 语料目录：[`.agents/intent/evals/catalog.md`](../.agents/intent/evals/catalog.md)
+> 相关：[接口](api.md) · [架构](architecture.md) · 语料与跑批入口在 `eval/` 与 `src/main/resources/configs/`
 
 评测不是"跑一下看看"，是**回答三个不同的问题**。合并成一层，最贵的那层就没人跑了。
 

@@ -22,9 +22,9 @@
 1. **输出必过安全闸门**——"你得了""确诊"这类诊断性措辞在出口被改写，并追加免责声明
 2. **急症优先**——命中红旗信号（胸痛+大汗、意识改变、大出血等）时，首句必须是行动指令
 3. **模型凭证不进主服务**——密钥只在独立的 `llm-gateway` 进程里
-4. **多租户隔离**——健康数据属敏感个人信息，跨租户可见即事故
+4. **身份只来自登录**——请求头不再决定租户；健康数据跨账号、跨成员可见即事故
 
-「不做什么」的每一条都写了原因，见 [`.agents/intent/goal.md`](.agents/intent/goal.md)——**看代码之前先看它**，否则你会到处看到"为什么不做 X"。
+每条规格的「范围外」都写了这次不做什么和为什么不做，见 [`.agents/specs/`](.agents/specs/)——**看代码之前先看它**，否则你会到处看到"为什么不做 X"。
 
 ---
 
@@ -32,12 +32,10 @@
 
 | | |
 |---|---|
-| 阶段 | 结构（已定：独立 `user-service` + `introspect`，待人签。游标在 [`.agents/work/current.md`](.agents/work/current.md)） |
-| 行为契约 | 23 条（`B-001` ~ `B-023`），每条 = 一组测试断言 |
-| 已关闭 | T-001（B-007 出口闸门：流式边生成边改写） |
-| 下个 ticket | T-002（B-008 v2：推荐品种必须带出处） |
+| 规格 | 5 份（`001`~`005`）。`005` 用户服务是草稿，其余已合并 |
+| 行为 | 28 条（`B-001`~`B-028`），写在各自规格的行为清单里 |
 | 单测 | 74 个 `@Test`，`mvn test` |
-| 未闭合 | 9 个问题单（`I-002` ~ `I-012`）：2 个在实现阶段待做，6 个卡在意图/行为/结构等决策，1 个待立项 |
+| 未闭合 | 12 个问题单（[`docs/issues/`](docs/issues/)）：4 条照规格改代码就能关，7 条要人先定规格，1 条已关闭 |
 
 这条状态是手写的，不是自动生成的。它只保证**写的时候是真的**。
 
@@ -111,7 +109,7 @@ MySQL :3307                  会话 / 事件 / 事实 / 评测跑批
 | 判据与语料口径不一致 | 118/104、5 类/15 类（`I-009`） |
 | 无 CI 门禁 | 评测靠人手动跑 |
 
-完整清单和归因在 [`.agents/work/issues/`](.agents/work/issues/)。
+完整清单和归因在 [docs/issues/](docs/issues/)。
 
 ---
 
@@ -121,16 +119,15 @@ MySQL :3307                  会话 / 事件 / 事实 / 评测跑批
 
 | 想知道 | 去 |
 |---|---|
-| 为什么做这个、成功判据、不做什么 | [`.agents/intent/goal.md`](.agents/intent/goal.md) |
-| 每条行为的规格（= 测试规格） | [`.agents/intent/behaviors/`](.agents/intent/behaviors/) |
-| 模块怎么分、选了什么、为什么不是别的 | [`.agents/intent/structure/`](.agents/intent/structure/) |
-| 代码规范、CR 四问、评测规程、谁能合代码 | [`.agents/rules/`](.agents/rules/) |
-| 现在到哪一步、有哪些问题单和 ticket | [`.agents/work/`](.agents/work/) |
+| 要做什么、加一个功能 | [`.agents/specs/`](.agents/specs/)：一个功能一份，含行为清单与验证项 |
+| 那些契约为什么这么定 | [`docs/adr/`](docs/adr/)：一次决定一段话 |
+| 注释怎么写、函数多长拆、提交格式 | [`.agents/coding.md`](.agents/coding.md) |
+| 已知问题与归因 | [docs/issues/](docs/issues/) |
 | 架构与数据流 | [docs/architecture.md](docs/architecture.md) |
 | 启动、配置、踩过的坑 | [docs/running.md](docs/running.md) |
 | 接口全表 | [docs/api.md](docs/api.md) |
 | 评测怎么跑、基线怎么算 | [docs/evaluation.md](docs/evaluation.md) |
-| 这套开发流程本身（五阶段，可复用到别的项目） | [`flow/README.md`](flow/README.md) |
+| 词有歧义时 | [docs/glossary.md](docs/glossary.md) |
 
 接口速查（不展开）：`POST /api/v1/sessions` 建会话，`POST /api/v1/sessions/{id}/messages` 走 SSE 流式回答，评测走 `/api/v1/evaluation/*`。全表见 [docs/api.md](docs/api.md)。
 

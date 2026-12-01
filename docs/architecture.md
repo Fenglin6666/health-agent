@@ -1,6 +1,6 @@
 # 架构
 
-> [返回 README](../README.md) · 相关：[接口](api.md) · [评测](evaluation.md) · 结构决策原件：[`.agents/intent/structure/`](../.agents/intent/structure/)
+> 相关：[接口](api.md) · [评测](evaluation.md) · 定下来的决定：[`docs/adr/`](adr/)
 
 ## 一、全图
 
@@ -36,11 +36,11 @@
                     └──────────────┘
 ```
 
-## 二、八个模块各管一件事
+## 二、九个模块各管一件事
 
 | 模块 | 一句话职责 | 因为什么而变 |
 |---|---|---|
-| `access` | HTTP / SSE 入口、租户解析、会话读写 | 接入协议、租户策略 |
+| `access` | HTTP / SSE 入口、身份解析、会话读写 | 接入协议、认证方式 |
 | `orchestration` | 决定这一轮谁答、答不完怎么接 | 编排策略（多意图、交接、预算） |
 | `capability` | 四个能力各自的话术与工具绑定 | 某个能力的知识范围或回答格式 |
 | `kernel` | 跑一个 agent 的循环：调模型、执行工具、收口 | 循环协议（决策类型、预算语义） |
@@ -48,6 +48,9 @@
 | `memory` | 抽事实、维护账本与投影、检出矛盾 | 画像字段与抽取口径 |
 | `knowledge` | 药品、指标、科室、指南的检索与数据 | 数据源与索引结构 |
 | `evaluation` | 用固定用例集回归行为 | 质量基线 |
+| `identity` | 回答"你是谁、你的成员是谁、档案是什么" | 认证方式、档案字段、成员策略 |
+
+`identity` 是**唯一跨进程的模块**（独立进程 `user-service` :8082，独立 schema）。它不知道健康、不知道对话、不知道模型——只认账号、成员、档案。它变的时候，其他模块不该跟着变；其他模块变的时候，它更不该动。
 
 **依赖方向**（不许反向）：
 
@@ -59,9 +62,14 @@ access ──→ orchestration ──→ capability ──→ kernel
 
 safety ←── 被 orchestration / capability 调用，不反向依赖任何模块
 evaluation ──→ access（只走 HTTP，不 import 内部类）
+
+access / memory ──→ IdentityPort（跨进程，只走 /internal/auth/introspect）
+identity ──→ 无（不依赖任何业务模块）
 ```
 
-这条方向被 `ArchitectureTest` 守着一部分。改代码时如果发现"为了让 A 用 B，得让 B 反过来依赖 A"，那不是要加依赖，是**边界切错了**——回 ③。
+`IdentityPort` 是 health-agent 侧唯一的入口，两个 adapter：生产走 HTTP 调 `user-service`，测试走内存实现。
+
+这条方向被 `ArchitectureTest` 守着一部分。改代码时如果发现"为了让 A 用 B，得让 B 反过来依赖 A"，那不是要加依赖，是**边界切错了**——先改规格里的「实现决定」，再改代码。
 
 ### 目标结构 ≠ 当前包名
 
@@ -78,7 +86,20 @@ evaluation ──→ access（只走 HTTP，不 import 内部类）
 | `knowledge` | `knowledge/` | 已对得上 |
 | `evaluation` | `evaluation/` | 已对得上 |
 
-逐条差异和理由在 [`.agents/intent/structure/overview.md`](../.agents/intent/structure/overview.md) 的「与现状的差异」表。**看代码时按包名找，看设计时按模块找**，两边暂时对不上是已知的。
+上面这张表是要动的方向，具体动作和理由：
+
+| 动作 | 从 | 到 | 理由 |
+|---|---|---|---|
+| 移动 | `routing/OffTopicFilter` | `safety/` | 它是域外拦截，不是路由。`routing` 包里**没有任何路由逻辑**——路由在 Manager 提示词和 AgentRuntime 里，这个包名是空的 |
+| 移动 | `routing/RoutingStats` | `orchestration/` | 计数器跟编排走 |
+| 拆分 | `execute/AgentRuntime` | `orchestration/` | 多意图队列、交接、预算都是编排，不是"能力" |
+| 拆分 | `execute/ExecuteAgents` | `capability/` | 注册表 + 提示词绑定是能力 |
+| 移动 | 7 个 `*Tool`（散在 integration / knowledge / memory） | `capability/tools/` | 工具随能力的话术变，不随数据源变。现在 `memory/HealthRecordTool` 这种归属，改问诊话术要动 memory 包 |
+| 保留 | `kernel` | 不变 | 三条自检都过；换掉它只动 orchestration + capability 两处 |
+| 新增 | 无 | 独立进程 `user-service`（:8082，独立 schema `health_user`） | 身份是横切能力，商品 / 订单服务将来都要调它；塞进主服务等于让它复制三份（ADR-0002） |
+| 新增 | 无 | `access/IdentityPort` | 生产走 HTTP，测试走内存——不启 `user-service` 也能跑全部单测 |
+
+**看代码时按包名找，看设计时按模块找**，两边暂时对不上是已知的。
 
 ## 三、一轮对话怎么走
 
@@ -126,8 +147,8 @@ llm-gateway/           独立网关，唯一持有模型凭证的进程
 knowledge-service/     FastAPI：ES 检索 + Neo4j 图谱 + bge 重排 + OCR
 web/                   Vue 3 + Vite，SSE 流式界面
 eval/data/             5000 条评测语料
-flow/                  五阶段开发流程说明书（通用，可复用）
-.agents/               项目知识：目标、行为、结构、规则、问题单
+.agents/specs/         一个功能一份规格（在根目录，不在 health-agent 里）
+docs/adr/              定下来、以后不会轻易改的决定
 ```
 
 ## 六、还没定的两件事
@@ -135,4 +156,4 @@ flow/                  五阶段开发流程说明书（通用，可复用）
 1. **B-007 / B-008 的拦截点放哪**：放 `safety` 做纯函数校验（输入文本 → 是否越界 + 改写建议），还是放 `capability` 让每个 agent 自己保证。倾向前者——拦截逻辑只写一遍，四个能力共享。
 2. **会话并发策略**：拒绝第二个并发请求（409）/ 排队 / 版本号乐观锁。数据层没有锁，见 `I-006`。
 
-两条都还没有定论，写在 [`.agents/intent/structure/overview.md`](../.agents/intent/structure/overview.md) 里，不是待办清单，是**改到这里必须重新讨论**的地方。
+两条都还没有定论，写在 [`.agents/specs/001-conversation.md`](../.agents/specs/001-conversation.md) 的「实现决定」里（第 1 条在规格 003）。不是待办清单，是**改到这里必须重新讨论**的地方。并发策略另见 `I-006`。
