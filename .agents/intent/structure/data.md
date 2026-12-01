@@ -39,3 +39,50 @@ eval_run 1─N eval_result
 ## 迁移
 
 结构变更历史在 git 与 `db/mysql/schema.sql`。这里只写当前形状。
+
+---
+
+## 用户服务（v3，独立 schema `health_user`）
+
+服务独立，库也独立：同一个 MySQL 实例（3307）里另开一个 schema。理由是**服务边界要体现在库边界上**，否则将来拆机器时才发现表互相缠着。代价：跨 schema 不能 join——本来也不该 join。
+
+| 实体 | 关键字段 | 唯一性 | 生命周期 |
+|---|---|---|---|
+| account | id, name, password_hash, status, failed_count, locked_until | name | 建了不删（注销见 `I-012`） |
+| member | id, account_id, nickname, relation, is_self, deleted_at | (account_id, nickname) 未删时唯一 | 软删 |
+| member_profile | member_id, gender, birth_year, height_cm, weight_kg, allergies, conditions | member_id | 覆盖更新，字段可空 |
+| profile_change | member_id, field, old_value, new_value, changed_at, changed_by | 无 | 只追加 |
+
+```
+account 1─N member      （含 is_self=1 的那一条，不可删）
+member  1─1 member_profile
+member  1─N profile_change
+```
+
+`allergies` / `conditions` 存 JSON：`NULL` = 没填，`'[]'` = 明确没有。这两个语义必须在库里分开，否则判据 9 的前提就没了。
+
+### 归属编码：owner 加第三段，不加列
+
+`owner` 从 `tenant:user` 变成 `tenant:account:member`。
+
+- **理由**：现有模型的隔离语义就靠 key 拼接（上面第 19 行那句"租户隔离靠它拼在 key 里，不靠每张表加 tenant_id"）。加 `member_id` 列等于换范式，六张带 owner 的表都要动，还要双写期和跨表回填。
+- **代价**：owner 变长（VARCHAR(200) 仍够），且拼装规则只能有一个实现（`OwnerKey.of(tenant, account, member)`）——散开拼一处，就会有一条事实漏掉 member 段，而它不会报错，只会被归到某个想不到的人身上。
+- **否决了什么**：加 `member_id` 列。更显式、可索引，但要动 6 张表 + 双写 + 回填，换来的只是"少拼一次字符串"。
+- **什么情况下重开**：需要把一个成员的事实迁到另一个账号时（现在不做，见 goal「不做家庭共享」）。
+
+迁移是一次幂等 UPDATE：`owner = CONCAT(owner, ':self')`，用"是否已含两个冒号"判断，跑两遍不会叠加。
+
+### 跨服务引用完整性
+
+不建外键，也做不到（两个 schema、两个服务）。约束靠三条：
+
+1. health-agent 只存 owner 里那一段 member id，不存 member 的其他字段
+2. 成员软删后，历史事实仍按老 owner 可查（数据不丢），新一轮不再引用——靠校验时拿到 `deleted: true`
+3. 不做级联删除：删账号不删事实（这是 `I-012` 的议题，不是这里顺手能定的）
+
+### 三个必须写清的（补充）
+
+- **不可变**：`profile_change` 整行。`account.password_hash` 可改（改密码功能未做）
+- **删除语义**：member 软删（`deleted_at` 置位）；account 不删；profile 不物理删，跟随 member 可见性
+- **并发**：同一 member 的 profile 并发 PUT，后写覆盖先写，没有乐观锁。单人操作场景下接受，与 `I-006` 是同一类假设（"前端一次只发一条"），都没验证过
+

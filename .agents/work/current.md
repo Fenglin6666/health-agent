@@ -1,8 +1,8 @@
 # 当前状态
 
-- **阶段**：② 行为（`B-024` ~ `B-028` 已写，验收标准待人确认）
+- **阶段**：③ 结构（`structure/` 已改：新增 `identity` 模块、认证走 `introspect`、owner 三段；待签）
 - **上个签字页**：`intent/goal.md` v3（2026-12-01，新增身份与归属）—— 待签
-- **下个动作**：③ 定结构 —— 用户服务是独立进程还是 `health-agent` 内的 `identity` 模块
+- **下个动作**：④ 建 T-002（B-024 注册登录 + introspect + `IdentityPort` 内存实现），开工前先跑 `to-tickets`
 
 ## 待处理
 
