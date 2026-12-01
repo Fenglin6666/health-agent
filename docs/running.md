@@ -1,0 +1,127 @@
+# 跑起来
+
+> [返回 README](../README.md) · 相关：[架构](architecture.md) · [接口](api.md)
+
+## 一、前置
+
+| 依赖 | 要求 | 能不能省 |
+|---|---|---|
+| JDK | 21 | 不能 |
+| MySQL | 8.x，端口 **3307** | 不能（连不上直接启动失败，不降级） |
+| Node | 18+ | 能，但没界面 |
+| Python | 3.11+ | 能，但药品/指标检索不可用 |
+
+MySQL 用 Docker 起最省事：
+
+```bash
+docker compose up -d mysql                          # 只需要库
+docker compose --profile knowledge up -d            # 连 ES / Neo4j 一起起（知识服务用）
+```
+
+独立实例跑在 3307，是为了不动本机 3306 上别的项目的库。默认账号 `ha` / `ha_local_dev`，库名 `health_agent`，建表脚本在 `health-agent/src/main/resources/db/mysql/`。
+
+compose 里还有个 `redis` 服务，**当前没有任何代码用它**（`RedisAutoConfiguration` 在启动时就被排掉了）——留着是给后续缓存预留的位置，别以为起了它会生效。
+
+## 二、一键启动
+
+```bash
+mvn clean package -DskipTests   # 首次要打包出两个 jar
+./start.bat                     # 逐项检查后拉起，最后自动开浏览器
+./stop.bat                      # 按端口杀进程，不依赖进程树
+```
+
+`start.bat` 干这九件事，任一步失败就停在那一步并说清原因——**不会带着半启动的状态往下走**：
+
+| # | 检查 | 失败时 |
+|---|---|---|
+| 1 | Java 可用（找 JDK 21） | 提示装 JDK 或加 PATH |
+| 2 | 两个 jar 存在 | 提示先 `mvn clean package -DskipTests` |
+| 3 | MySQL 3307 可连 | 明确说"核心服务拒绝在没有库时启动" |
+| 4 | 8080 / 8081 空闲 | 提示先跑 `stop.bat` |
+| 5 | 有没有模型密钥 | **没有就自动进离线模式**，不报错 |
+| 6 | 起 llm-gateway，等 `/health` | 40s 超时，让你去看那个窗口的真实报错 |
+| 7 | 起主服务，等 `/api/v1/routing/stats` | 90s 超时，同上 |
+| 8 | 起知识服务 | venv 不存在就跳过（WARN） |
+| 9 | 起前端 + 开浏览器 | `node_modules` 不存在就跳过（WARN） |
+
+每个服务一个独立窗口，日志就在各自窗口里滚。首次启动约 30 秒。
+
+## 三、手动启动（脚本坏了时的退路）
+
+```bash
+# 0. 打包
+mvn clean package -DskipTests
+
+# 1. 网关（唯一持有密钥的进程）
+export HA_LLM_API_KEY=sk-xxx
+java -jar llm-gateway/target/llm-gateway-0.1.0-SNAPSHOT.jar --server.port=8081
+
+# 2. 主服务 —— 必须先清掉这两个变量
+unset HA_LLM_BASE_URL HA_LLM_API_KEY
+java -jar health-agent/target/health-agent-0.1.0-SNAPSHOT.jar --server.port=8080
+
+# 3. 知识服务（可选）
+cd knowledge-service && .venv/Scripts/python.exe -m uvicorn app.main:app --port 8001
+
+# 4. 前端（可选）
+cd web && npm install && npm run dev
+```
+
+第 2 步的 `unset` 不是洁癖：`HA_LLM_BASE_URL` 残留会让主服务绕过网关直连上游，而它没有密钥，结果是 401——报错看起来像模型服务挂了，实际是自己把网关跳过了。
+
+## 四、没有密钥也能跑
+
+```bash
+export HA_LLM_OFFLINE=true
+```
+
+主服务不调模型，用固定逻辑走完整链路：域外过滤、路由、红旗中断、安全闸门、记忆抽取都在，只是回答是模板文案。**验证流程本身够用**，验证回答质量不够。
+
+`start.bat` 找不到 key 时会自动这么做（先看 `HA_LLM_API_KEY`，再看 `_launch/llm-key.txt`）。要用真模型，把 `_launch/llm-key.txt.example` 复制成 `llm-key.txt` 填进去。
+
+## 五、配置
+
+全部可用环境变量覆盖，默认值在 `health-agent/src/main/resources/application.yml`。
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `HA_DB_URL` | `jdbc:mysql://localhost:3307/health_agent...` | 连不上就启动失败 |
+| `HA_DB_USER` / `HA_DB_PASSWORD` | `ha` / `ha_local_dev` | 本地开发账号 |
+| `HA_PERSISTENCE_MODE` | `jdbc` | 改 `memory` 可不开库调试 |
+| `HA_LLM_BASE_URL` | `http://localhost:8081/v1` | 默认走网关，别改 |
+| `HA_LLM_API_KEY` | 空 | **只有网关需要** |
+| `HA_GATEWAY_TOKEN` | 空 | 主服务调网关的内部令牌 |
+| `HA_LLM_MODEL_MANAGER` | `deepseek-chat` | 路由用快模型 |
+| `HA_LLM_MODEL_EXECUTE` | `deepseek-chat` | 执行用强模型 |
+| `HA_LLM_OFFLINE` | `false` | 强制离线，不发真实请求 |
+| `HA_AGENT_HISTORY_WINDOW` | `20` | 每次调模型带多少条历史（上下文窗口，不是轮次上限） |
+| `HA_AGENT_MAX_STEPS` | `4` | 单个 agent 单轮步数默认值 |
+| `HA_AGENT_TURN_MAX_STEPS` | `10` | 一轮（跨 agent 交接累计）总步数上限 |
+| `HA_AGENT_DEADLINE_MS` | `15000` | 单轮时间护栏，不是延迟 SLA |
+| `KNOWLEDGE_BASE_URL` | `http://localhost:8001` | 知识服务地址 |
+| `HA_EVAL_DATASET` | `eval/data/medical-agent-5000-questions.csv` | 抽样评测语料 |
+
+前缀是 `ha.llm` 而不是 `llm`：`LLM_API_KEY` 这种名字常被宿主环境注入，会被 relaxed binding 静默映射进来，覆盖掉配置文件。
+
+单个 agent 的步数上限在 yml 里按能力覆盖（manager 1 / doctor 6 / pharma 4 / report 4 / care 3）——路由只做一次分类，不需要循环；问诊要给"检索 → 看结果 → 再检索 → 回答"留余量。
+
+## 六、几个会浪费半小时的坑
+
+| 现象 | 真正的原因 |
+|---|---|
+| 启动即 401 | 环境里有残留的 `HA_LLM_BASE_URL`，主服务绕过了网关 |
+| 起不来，日志说数据源连不上 | 默认 `jdbc` 模式**故意不降级**。要么起 MySQL，要么显式 `HA_PERSISTENCE_MODE=memory` |
+| 改了 prompt 想快速看效果 | 用 `memory` 模式，别动库 |
+| 跑 E-KS 一片红 | knowledge-service 没起。那种红测的是降级路径，不算回归；那种绿更不算通过。跑批前先确认依赖都在 |
+| `start.bat` 提示 web 被跳过 | `web/node_modules` 不存在，先 `cd web && npm install` |
+| 端口被占 | `stop.bat`，或自己 `netstat -ano \| findstr :8080` 查是谁 |
+
+## 七、端口一览
+
+| 服务 | 端口 | 健康检查 |
+|---|---|---|
+| web（Vite） | 5173 | 打开首页即可 |
+| health-agent | 8080 | `/api/v1/routing/stats` |
+| llm-gateway | 8081 | `/health` |
+| knowledge-service | 8001 | `/health` |
+| MySQL | 3307 | TCP 可连 |
