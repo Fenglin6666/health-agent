@@ -16,6 +16,8 @@
 | E-KS | B-008 问药给说明书、处方药须标注 | `l1/l1-ks.yaml` | 9 | `POST /evaluation/l1?domain=ks` |
 | E-RI | B-009 报告逐项解读 | `l1/l1-ri.yaml` | 7 | `POST /evaluation/l1?domain=ri` |
 | E-NV | B-010 找附近医院与药店 | `l1/l1-nv.yaml` | 10 | `POST /evaluation/l1?domain=nv` |
+| E-MEMBER | B-027 未指定成员时是否明说、是否按该成员引用 | `l1/l1-member.yaml` | 0（待建） | `POST /evaluation/l1?domain=member` |
+| E-PROFILE | B-025 档案是否被引用、是否标"按你填的" | `l1/l1-profile.yaml` | 0（待建） | `POST /evaluation/l1?domain=profile` |
 
 ## 抽样与比率（L2）
 
