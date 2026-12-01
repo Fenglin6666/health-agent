@@ -8,11 +8,11 @@
 
 | 阶段 | 技能 | 作用 |
 | --- | --- | --- |
-| ① 意图 | `grill-with-docs`、`domain-modeling` | 拷问并落盘；后者管术语 |
-| ② 行为 | `to-spec`、`domain-modeling` | 裁成规格，拒绝技术决策 |
-| ③ 结构 | `codebase-design` | 切模块，先给代价再给结论 |
-| ④ 实现 | `to-tickets`、`tdd`、`implement-spec`、`diagnosing-bugs` | 切纵向切片；红绿；诊断卡住的红 |
-| ⑤ 对账 | `code-review`、`pr` | 四问 + 追问 why；收尾开 PR |
+| 意图 | `grill-with-docs`、`domain-modeling` | 拷问并落盘；后者管术语 |
+| 行为 | `to-spec`、`domain-modeling` | 裁成规格，拒绝技术决策 |
+| 结构 | `codebase-design` | 切模块，先给代价再给结论 |
+| 实现 | `to-tickets`、`tdd`、`implement-spec`、`diagnosing-bugs` | 切纵向切片；红绿；诊断卡住的红 |
+| 对账 | `code-review`、`pr` | 四问 + 追问 why；收尾开 PR |
 | 旁路 | `prototype`、`research` | 只回写结论，产物不进主流程 |
 | 线上 | —— | [线上反馈](06-runtime.md) 的链路目前是手动的 |
 
@@ -22,7 +22,7 @@
 | --- | --- |
 | `ask-matt`、`grill-me` | 元技能：用来问"我该用什么流程"，不是流程本身 |
 | `wizard` | 交互式走一遍配置步骤，与五阶段无接口 |
-| `to-questionnaire`、`teach` | 面向需求收集与教学，⑥ 之外无处挂 |
+| `to-questionnaire`、`teach` | 面向需求收集与教学，上线之外无处挂 |
 | `writing-for-agents` | 写 Agent 文档的规范，做这套模板时用，做项目时不用 |
 | `setup-matt-pocock-skills` | 一次性配置，装完就完 |
 
@@ -34,6 +34,6 @@
 
 ## 按阶段安装，不全量挂载
 
-④ 只需要 `to-tickets` + `tdd`，挂 20 个技能会先烧掉几千 token，还会让 Agent 被无关技能干扰。
+实现只需要 `to-tickets` + `tdd`，挂 20 个技能会先烧掉几千 token，还会让 Agent 被无关技能干扰。
 
 **技能是工具，不是收藏。**

@@ -15,7 +15,11 @@
 
 ## 流程说明书
 
-每个阶段回答什么 why、出口判据、跨阶段规则，在 [`../flow/`](../flow/README.md)。按需查，不常驻。
+每个阶段回答什么 why、出口判据、跨阶段规则，在 [`../flow/`](../flow/README.md)。
+
+**但有一个例外，而且这个例外是强制读的：当前阶段文档开头的「开工」块。**
+
+那里写着用哪个技能、第一句说什么。技能不会自己触发，不点名就不会被调用——这是整套流程里唯一必须主动去翻的东西。翻完不用留在上下文里。
 
 ## 一条底线
 
@@ -25,14 +29,14 @@
 
 | 路径 | 谁写 | 什么时候写 |
 | --- | --- | --- |
-| `intent/goal.md` | 人签字 | ① 一次，之后只在目标变更时开 v2 |
-| `intent/glossary.md` | AI 起草 | ① 列歧义词，② 每条行为补定义 |
-| `intent/behaviors/B-*.md` | AI 起草，人签字 | ② 一条行为一个文件 |
-| `intent/evals/catalog.md` | AI 起草，人签字 | ② 给概率性行为绑语料 |
-| `intent/structure/*` | AI 起草，人签字 | ③ 模块 / 选型 / 数据模型 |
+| `intent/goal.md` | 人签字 | 意图阶段一次，之后只在目标变更时开 v2 |
+| `intent/glossary.md` | AI 起草 | 意图列歧义词，行为每条补定义 |
+| `intent/behaviors/B-*.md` | AI 起草，人签字 | 行为阶段，一条一个文件 |
+| `intent/evals/catalog.md` | AI 起草，人签字 | 行为阶段，给概率性行为绑语料 |
+| `intent/structure/*` | AI 起草，人签字 | 结构阶段：模块 / 选型 / 数据模型 |
 | `rules/*` | 人改 | 规则漂移时，不是每次提交 |
 | `work/current.md` | AI 维护 | 阶段切换时，只写三行 |
-| `work/issues/I-*.md` | AI 起草 | ⑤ 归因产生，或跑起来发现 |
-| `work/tickets/T-*.md` | AI 起草 | ④ 开工前 |
+| `work/issues/I-*.md` | AI 起草 | 对账归因产生，或跑起来发现 |
+| `work/tickets/T-*.md` | AI 起草 | 实现阶段开工前 |
 | `work/reviews/<日期>.md` | 人写 | 人工抽检后，只记发现的问题 |
 | `pits/*` | AI 起草 | 同一个坑踩第二次 |
