@@ -1,0 +1,48 @@
+# Gitee 访问令牌
+
+复制这个文件为 `_launch/gitee-token.txt`，把令牌粘进去（只留一行，不要引号、不要空格）。
+真文件已在 `.gitignore` 里，不会被提交。
+
+## 用途
+
+只用于 Gitee OpenAPI，**不用于 git push**（推拉走 SSH，已经是通的）。
+
+具体就两件事：
+
+1. 提 PR：`develop` → `main`
+2. 把 issue tracker 从 GitHub 镜像切回 Gitee（可选）
+
+## 怎么建
+
+1. 打开 <https://gitee.com/profile/personal_access_tokens>
+2. 新建令牌，名字随便（比如 `health-agent-cli`）
+3. 权限按最小化勾：
+   - `projects` —— 仓库读写，提 PR 必需
+   - `pull_requests` —— PR 读写
+   - `issues` —— 只在要把 issue 放 Gitee 时才勾
+4. 有效期选最短的那档，用完就换
+5. 复制生成的串，粘进 `_launch/gitee-token.txt`
+
+## 怎么验
+
+```bash
+curl -s -H "Authorization: token $(cat _launch/gitee-token.txt)" \
+  https://gitee.com/api/v5/user | head -c 120
+```
+
+返回里有 `"login"` 就是通的。
+
+## 怎么用
+
+```bash
+TOKEN=$(cat _launch/gitee-token.txt)
+OWNER=chengdushiyishuntongjiancai
+REPO=health
+
+curl -s -X POST "https://gitee.com/api/v5/repos/$OWNER/$REPO/pulls" \
+  -H "Authorization: token $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"title":"...","head":"develop","base":"main","body":"..."}'
+```
+
+令牌只放 header，不放 URL —— 放 URL 会进 shell 历史和访问日志。
