@@ -3,6 +3,7 @@ package com.health.user.auth;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.Optional;
 
 /**
@@ -27,6 +28,11 @@ public class JdbcTokenRepository implements TokenRepository {
     @Override
     public void deleteForAccount(String accountId) {
         jdbc.update("DELETE FROM token WHERE account_id = ?", accountId);
+    }
+
+    @Override
+    public void extend(String tokenHash, Instant expiresAt) {
+        jdbc.update("UPDATE token SET expires_at = ? WHERE token_hash = ?", Timestamp.from(expiresAt), tokenHash);
     }
 
     @Override

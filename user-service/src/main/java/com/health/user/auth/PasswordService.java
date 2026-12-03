@@ -22,14 +22,16 @@ public class PasswordService {
     private final PasswordHasher hasher;
     private final TokenService tokens;
     private final TransactionOperations tx;
+    private final LoginThrottle throttle;
 
-    public PasswordService(AccountRepository accounts, VerificationCodeService codes,
-                           PasswordHasher hasher, TokenService tokens, TransactionOperations tx) {
+    public PasswordService(AccountRepository accounts, VerificationCodeService codes, PasswordHasher hasher,
+                           TokenService tokens, TransactionOperations tx, LoginThrottle throttle) {
         this.accounts = accounts;
         this.codes = codes;
         this.hasher = hasher;
         this.tokens = tokens;
         this.tx = tx;
+        this.throttle = throttle;
     }
 
     /**
@@ -53,13 +55,15 @@ public class PasswordService {
     /**
      * 已登录的人用旧密码换新密码，并当场拿到一枚新令牌。
      *
-     * @throws ApiException 400 新密码太短；401 令牌或旧密码不对
+     * @param ip 只为查锁：改密码不记失败次数，但已经被锁的账号不该还能换密码
+     * @throws ApiException 400 新密码太短；401 令牌或旧密码不对；423 账号还在锁里
      */
-    public TokenService.IssuedToken change(String token, String oldPassword, String newPassword) {
+    public TokenService.IssuedToken change(String token, String oldPassword, String newPassword, String ip) {
         PasswordPolicy.requireAcceptable(newPassword);
         String accountId = tokens.authenticate(token);
         Account account = accounts.findById(accountId)
                 .orElseThrow(() -> ApiException.unauthorized("令牌无效或已过期"));
+        throttle.checkNotLocked(account.email(), ip);
         if (!hasher.matches(oldPassword, account.passwordHash())) {
             throw ApiException.unauthorized("旧密码不正确");
         }

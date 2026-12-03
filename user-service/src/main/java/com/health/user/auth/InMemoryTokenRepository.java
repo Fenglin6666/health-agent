@@ -22,6 +22,15 @@ public class InMemoryTokenRepository implements TokenRepository {
     }
 
     @Override
+    public synchronized void extend(String tokenHash, java.time.Instant expiresAt) {
+        byAccount.values().stream()
+                .filter(t -> t.tokenHash().equals(tokenHash))
+                .findFirst()
+                .ifPresent(t -> byAccount.put(t.accountId(),
+                        new Token(t.tokenHash(), t.accountId(), t.issuedAt(), expiresAt)));
+    }
+
+    @Override
     public Optional<Token> findByHash(String tokenHash) {
         return byAccount.values().stream()
                 .filter(t -> t.tokenHash().equals(tokenHash))

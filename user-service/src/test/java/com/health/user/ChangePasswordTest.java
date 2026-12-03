@@ -99,6 +99,19 @@ class ChangePasswordTest {
     }
 
     @Test
+    void aLockedAccountCannotChangeItsPassword() {
+        String email = "locked-change@example.com";
+        String token = api.registerAndGetToken(email, PASSWORD);
+        for (int i = 0; i < 5; i++) {
+            api.login(email, "wrong-" + i);
+        }
+
+        // 锁住的是"这个账号用密码证明自己"这条路，改密码也是其中之一
+        assertThat(api.changePassword(token, PASSWORD, NEW_PASSWORD).getStatusCode())
+                .isEqualTo(HttpStatus.LOCKED);
+    }
+
+    @Test
     void thereIsNoLogoutAllEndpoint() {
         String token = api.registerAndGetToken("no-logout-all@example.com", PASSWORD);
 

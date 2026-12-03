@@ -14,6 +14,8 @@ public class TokenService {
 
     public static final Duration TTL = Duration.ofDays(30);
     private static final int ENTROPY_BYTES = 32;
+    /** 剩不到这么多天就顺手续期：只有快到期时才写库，平时 introspect 仍是主键纯读。 */
+    static final Duration RENEW_WHEN_LESS_THAN = Duration.ofDays(7);
     private static final String EXPIRED_OR_UNKNOWN = "令牌无效或已过期";
 
     private final TokenRepository tokens;
@@ -47,8 +49,20 @@ public class TokenService {
         if (value == null || value.isBlank()) {
             return Optional.empty();
         }
+        Instant now = clock.instant();
         return tokens.findByHash(Sha256.hex(value))
-                .filter(t -> t.expiresAt().isAfter(clock.instant()));
+                .filter(t -> t.expiresAt().isAfter(now))
+                .map(t -> renewIfNearlyExpired(t, now));
+    }
+
+    /** 一直在用的人不该在第 31 天突然被踢出去。 */
+    private Token renewIfNearlyExpired(Token token, Instant now) {
+        if (Duration.between(now, token.expiresAt()).compareTo(RENEW_WHEN_LESS_THAN) >= 0) {
+            return token;
+        }
+        Instant extended = now.plus(TTL);
+        tokens.extend(token.tokenHash(), extended);
+        return new Token(token.tokenHash(), token.accountId(), token.issuedAt(), extended);
     }
 
     /**

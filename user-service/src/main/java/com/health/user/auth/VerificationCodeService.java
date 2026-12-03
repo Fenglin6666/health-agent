@@ -9,7 +9,6 @@ import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.UUID;
 
 /**
  * 验证码的签发与核销：6 位数字、5 分钟、一次性，并挡住重发太快、发得太多、猜得太多。
@@ -52,20 +51,22 @@ public class VerificationCodeService {
         Instant now = clock.instant();
         limitSending(to, now);
 
+        String code = String.format("%06d", random.nextInt(1_000_000));
+        // 每一封都写一行可用的码，哪怕这一封根本不会把它寄出去。
+        // 若写成"不可用"的行，核销时就会因为"没有可用码"而回另一句话，
+        // 那句话按邮箱有没有账号分叉——正是要堵的枚举口。
+        codes.save(new VerificationCode(null, to, purpose, Sha256.hex(code), now, now.plus(TTL), null, 0));
+
         boolean registered = accounts.findByEmail(to).isPresent();
         // 已注册的邮箱不发注册码，改发"你已经有账号"：既不泄露谁注册过，也不让人白等一封不会来的信
         if (purpose == CodePurpose.REGISTER && registered) {
-            codes.save(sentButUnusable(to, purpose, now));
             mail.sendAccountExists(to);
             return;
         }
-        // 重设密码给没注册的邮箱发码等于给空气写信；写一行但不发，是为了让"第二封会不会被挡"对谁都一样
+        // 重设密码给没注册的邮箱发码等于给空气写信。响应对谁都一样，所以这里也照样记了一行
         if (purpose == CodePurpose.RESET && !registered) {
-            codes.save(sentButUnusable(to, purpose, now));
             return;
         }
-        String code = String.format("%06d", random.nextInt(1_000_000));
-        codes.save(new VerificationCode(null, to, purpose, Sha256.hex(code), now, now.plus(TTL), null, 0));
         mail.sendVerificationCode(to, code);
     }
 
@@ -103,14 +104,5 @@ public class VerificationCodeService {
         if (codes.countSentSince(email, now.minus(HOURLY_WINDOW)) >= HOURLY_LIMIT) {
             throw ApiException.tooManyRequests("这个邮箱一小时内已经发了 " + HOURLY_LIMIT + " 封，请稍后再试");
         }
-    }
-
-    /**
-     * 一封信占掉一次频率额度，但没有可用码：写入时即标已用，所以永远核销不到它。
-     * 不记账的话，"再发一次会不会被挡"就能反推出这个邮箱有没有注册。
-     */
-    private static VerificationCode sentButUnusable(String email, CodePurpose purpose, Instant now) {
-        return new VerificationCode(null, email, purpose, Sha256.hex(UUID.randomUUID().toString()),
-                now, now.plus(TTL), now, 0);
     }
 }

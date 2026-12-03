@@ -23,3 +23,7 @@ Gitee: #IL00LI
 `reset` 给没注册的邮箱不发信，但同样记一行，理由相同。
 
 配套：`attempts` 列在 `schema.sql` 里用一段可重复执行的 `ALTER` 补，旧库不用手工改。
+
+复查改了一处：一开始"没发出可用码的那两个分支"写成即标已用的行——结果核销时会因为
+"没有可用码"回「验证码无效」，而对没注册的邮箱回「验证码不正确」，**一句话就能试出谁注册过**。
+现在每一封都写一行真正可用的码，寄不寄出去由分支决定（`aWrongCodeForATakenEmailLooksLikeAWrongCodeForAFreshOne` 守着）。

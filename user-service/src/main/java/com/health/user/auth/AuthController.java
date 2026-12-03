@@ -91,8 +91,10 @@ public class AuthController {
 
     @PostMapping("/password")
     public Map<String, Object> changePassword(@Valid @RequestBody ChangePasswordRequest req,
-                                              @RequestHeader(value = "Authorization", required = false) String auth) {
-        return tokenBody(passwords.change(BearerToken.extract(auth), req.oldPassword(), req.newPassword()));
+                                              @RequestHeader(value = "Authorization", required = false) String auth,
+                                              HttpServletRequest http) {
+        return tokenBody(passwords.change(BearerToken.extract(auth), req.oldPassword(), req.newPassword(),
+                http.getRemoteAddr()));
     }
 
     @PostMapping("/logout")

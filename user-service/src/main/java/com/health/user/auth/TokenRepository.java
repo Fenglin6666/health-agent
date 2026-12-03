@@ -16,4 +16,7 @@ public interface TokenRepository {
 
     /** 删掉这个账号的令牌；退出登录、改密码、重设密码都靠它。 */
     void deleteForAccount(String accountId);
+
+    /** 续期：只有剩余有效期不足 7 天才调用，平时 introspect 仍是纯读。 */
+    void extend(String tokenHash, java.time.Instant expiresAt);
 }

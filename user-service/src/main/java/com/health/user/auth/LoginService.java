@@ -6,6 +6,8 @@ import com.health.user.account.Email;
 import com.health.user.account.PasswordHasher;
 import com.health.user.api.ApiException;
 
+import org.springframework.transaction.support.TransactionOperations;
+
 import java.util.Optional;
 
 /**
@@ -20,13 +22,15 @@ public class LoginService {
     private final PasswordHasher hasher;
     private final TokenService tokens;
     private final LoginThrottle throttle;
+    private final TransactionOperations tx;
 
     public LoginService(AccountRepository accounts, PasswordHasher hasher, TokenService tokens,
-                        LoginThrottle throttle) {
+                        LoginThrottle throttle, TransactionOperations tx) {
         this.accounts = accounts;
         this.hasher = hasher;
         this.tokens = tokens;
         this.throttle = throttle;
+        this.tx = tx;
     }
 
     /**
@@ -50,7 +54,8 @@ public class LoginService {
             throw ApiException.unauthorized(BAD_CREDENTIALS);
         }
         throttle.clear(to, ip);
-        return tokens.issue(account.get().id());
+        // 删旧行与写新行必须原子：并发登录各删一次，会留下"有账号没令牌"的中间态
+        return tx.execute(status -> tokens.issue(account.get().id()));
     }
 
     /**

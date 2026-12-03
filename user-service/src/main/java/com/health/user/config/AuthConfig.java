@@ -71,13 +71,14 @@ public class AuthConfig {
 
     @Bean
     public PasswordService passwordService(AccountRepository accounts, VerificationCodeService codes,
-                                           PasswordHasher hasher, TokenService tokens, TransactionOperations tx) {
-        return new PasswordService(accounts, codes, hasher, tokens, tx);
+                                           PasswordHasher hasher, TokenService tokens, TransactionOperations tx,
+                                           LoginThrottle throttle) {
+        return new PasswordService(accounts, codes, hasher, tokens, tx, throttle);
     }
 
     @Bean
     public LoginService loginService(AccountRepository accounts, PasswordHasher hasher,
-                                     TokenService tokens, LoginThrottle throttle) {
-        return new LoginService(accounts, hasher, tokens, throttle);
+                                     TokenService tokens, LoginThrottle throttle, TransactionOperations tx) {
+        return new LoginService(accounts, hasher, tokens, throttle, tx);
     }
 }

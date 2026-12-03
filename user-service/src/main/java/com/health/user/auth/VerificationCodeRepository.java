@@ -19,6 +19,6 @@ public interface VerificationCodeRepository {
 
     void markConsumed(long id, Instant at);
 
-    /** 记一次猜错；次数与是否作废分开写，因为阈值是业务规则、不是存储规则。 */
+    /** 记下这个码已被猜错的次数。 */
     void setAttempts(long id, int attempts);
 }

@@ -1,6 +1,6 @@
 -- user-service 的表。独立 schema `health_user`，与主服务的 `health_agent` 不共享任何一张表。
 --
--- 三张表的分工：
+-- 五张表的分工：
 -- 1. account            一个邮箱一个账号，密码只存 bcrypt 哈希
 -- 2. token              主键是 account_id —— 一个账号同时只有一枚有效令牌（ADR-0008）
 -- 3. verification_code  6 位码只存摘要；行用完不删，发信频率靠 created_at 算

@@ -145,6 +145,19 @@ class VerificationCodeLimitTest {
     }
 
     @Test
+    void aWrongCodeForATakenEmailLooksLikeAWrongCodeForAFreshOne() {
+        String taken = "already-submitted@example.com";
+        api.registerAndGetToken(taken, PASSWORD);
+        clock.advance(Duration.ofSeconds(61));
+        api.sendCode(taken, "register");
+        api.sendCode("never-seen@example.com", "register");
+
+        // 核销这一步也不能分叉：注册过的邮箱没有"可用码"，若因此回另一句话，一试就知道谁注册过
+        assertThat(api.register(taken, "abcdef", PASSWORD).getBody())
+                .isEqualTo(api.register("never-seen@example.com", "abcdef", PASSWORD).getBody());
+    }
+
+    @Test
     void registrationForATakenEmailLooksExactlyLikeAFreshOne() {
         String taken = "already@example.com";
         api.registerAndGetToken(taken, PASSWORD);

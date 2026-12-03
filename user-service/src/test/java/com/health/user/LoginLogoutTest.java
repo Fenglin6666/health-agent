@@ -140,7 +140,35 @@ class LoginLogoutTest {
         assertThat(api.introspect(token).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
     }
 
-    /** 令牌的剩余有效期是照着签发时刻算的，不是照着"最后一次用"算——续期是 06 之后的事。 */
+    /** 一直在用的人不该在第 31 天被踢出去：剩不到 7 天时用一次就顺延。 */
+    @Test
+    void usingATokenInItsLastWeekExtendsIt() {
+        String token = api.registerAndGetToken("renew@example.com", PASSWORD);
+        Instant before = expiresAtOf(token);
+        clock.advance(Duration.ofDays(24));
+
+        Instant after = expiresAtOf(token);
+
+        assertThat(after).isAfter(before);
+        // 续到"现在 + 30 天"，不是"原到期 + 30 天"——否则一直用的人能无限延长
+        assertThat(after).isAfter(before.plus(Duration.ofDays(20)));
+    }
+
+    @Test
+    void aTokenWithPlentyLeftIsNotRewritten() {
+        String token = api.registerAndGetToken("no-renew@example.com", PASSWORD);
+
+        Instant first = expiresAtOf(token);
+        Instant second = expiresAtOf(token);
+
+        // 还剩 30 天就写库，等于每次请求都 UPDATE 一次
+        assertThat(second).isEqualTo(first);
+    }
+
+    private Instant expiresAtOf(String token) {
+        return Instant.parse(api.body(api.introspect(token)).get("expiresAt").asText());
+    }
+
     @Test
     void freshlyIssuedTokenIsNotAlreadyExpired() {
         String token = api.registerAndGetToken("fresh-token@example.com", PASSWORD);

@@ -31,7 +31,7 @@ public class InternalAuthController {
     public IntrospectResponse introspect(@RequestBody IntrospectRequest req) {
         Token token = tokens.introspect(req.token())
                 .orElseThrow(() -> ApiException.unauthorized("令牌无效或已过期"));
-        // 撤销即删行（ADR-0008），能查到的一定没被撤销；字段留着是为了下游不必按版本分支
+        // revoked 恒为 false：撤销即删行（ADR-0008），能查到的一定没被撤销。字段是接口契约的一部分
         return new IntrospectResponse(token.accountId(), token.expiresAt(), false);
     }
 }
