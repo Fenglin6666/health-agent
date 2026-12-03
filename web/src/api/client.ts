@@ -5,6 +5,7 @@
 import type {
   ChatMessage, GeoResult, SessionSummary, StreamEvent,
 } from '../types'
+import { authHeaders, request, setToken } from './http'
 
 /**
  * 本地开发走 Vite 代理直连 8080；线上走站点 Edge Function 反代。
@@ -54,34 +55,23 @@ export interface TimelineTurn {
 
 // ---------------------------------------------------------------- 会话
 
-export async function createSession(userId = 'local'): Promise<{ session_id: string; profile_digest: string }> {
-  const res = await fetch(`${API_BASE}/v1/sessions`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ userId }),
-  })
-  if (!res.ok) throw new Error(`创建会话失败：${res.status}`)
-  return res.json()
+/** 建会话。归属由令牌决定，请求体里没有 userId——它以前能被伪造。 */
+export function createSession(): Promise<{ session_id: string; profile_digest: string }> {
+  return request(API_BASE, '/v1/sessions', { method: 'POST' })
 }
 
-export async function fetchSessions(userId = 'local', limit = 20): Promise<SessionSummary[]> {
-  const res = await fetch(`${API_BASE}/v1/sessions?userId=${encodeURIComponent(userId)}&limit=${limit}`)
-  if (!res.ok) throw new Error(`读取会话列表失败：${res.status}`)
-  const body = await res.json() as { sessions: SessionSummary[] }
+export async function fetchSessions(limit = 20): Promise<SessionSummary[]> {
+  const body = await request<{ sessions: SessionSummary[] }>(API_BASE, `/v1/sessions?limit=${limit}`)
   return body.sessions ?? []
 }
 
-export async function fetchSession(sessionId: string): Promise<{ session_id: string }> {
-  const res = await fetch(`${API_BASE}/v1/sessions/${sessionId}`)
-  if (!res.ok) throw new Error(`会话不存在：${res.status}`)
-  return res.json()
+export function fetchSession(sessionId: string): Promise<{ session_id: string }> {
+  return request(API_BASE, `/v1/sessions/${sessionId}`)
 }
 
 /** 带状态的全量历史：每轮的消息 + 事件流。 */
-export async function fetchTimeline(sessionId: string): Promise<{ turns: TimelineTurn[] }> {
-  const res = await fetch(`${API_BASE}/v1/sessions/${sessionId}/timeline`)
-  if (!res.ok) throw new Error(`读取状态流失败：${res.status}`)
-  return res.json()
+export function fetchTimeline(sessionId: string): Promise<{ turns: TimelineTurn[] }> {
+  return request(API_BASE, `/v1/sessions/${sessionId}/timeline`)
 }
 
 // ---------------------------------------------------------------- 反馈
@@ -96,9 +86,8 @@ export interface FeedbackInput {
 }
 
 export async function submitFeedback(input: FeedbackInput): Promise<void> {
-  const res = await fetch(`${API_BASE}/v1/feedback`, {
+  await request(API_BASE, '/v1/feedback', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       sessionId: input.sessionId,
       turn: input.turn,
@@ -108,7 +97,6 @@ export async function submitFeedback(input: FeedbackInput): Promise<void> {
       comment: input.comment ?? '',
     }),
   })
-  if (!res.ok) throw new Error(`反馈提交失败：${res.status}`)
 }
 
 // ---------------------------------------------------------------- 对话
@@ -133,10 +121,15 @@ export async function sendMessage(
 ): Promise<void> {
   const res = await fetch(`${API_BASE}/v1/sessions/${sessionId}/messages`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ text, imageBase64: options.imageBase64 || null }),
     signal: options.signal,
   })
+  if (res.status === 401) {
+    // 令牌在这一轮开始前就不作数了：抹掉它，让统一出口把人送回登录页
+    setToken('')
+    throw new Error('登录已失效，请重新登录')
+  }
   if (!res.ok || !res.body) throw new Error(`请求失败：${res.status}`)
 
   const reader = res.body.getReader()
@@ -213,28 +206,27 @@ function dispatch(event: string, parsed: unknown, onEvent: (e: StreamEvent) => v
 // ---------------------------------------------------------------- 其它
 
 export async function fetchRoutingStats(): Promise<Record<string, number>> {
-  const res = await fetch(`${API_BASE}/v1/routing/stats`)
-  return res.ok ? res.json() : {}
+  try {
+    return await request<Record<string, number>>(API_BASE, '/v1/routing/stats')
+  } catch {
+    // 统计只是页面上的一个角标，取不到就不显示，不该把整页拖垮
+    return {}
+  }
 }
 
-export async function geocode(address: string): Promise<GeoResult> {
-  const res = await fetch(`${API_BASE}/v1/places/geocode?address=${encodeURIComponent(address)}`)
-  if (!res.ok) throw new Error(`解析地址失败：${res.status}`)
-  return res.json()
+export function geocode(address: string): Promise<GeoResult> {
+  return request(API_BASE, `/v1/places/geocode?address=${encodeURIComponent(address)}`)
 }
 
 export async function setLocation(sessionId: string, lat: number, lng: number): Promise<void> {
-  await fetch(`${API_BASE}/v1/sessions/${sessionId}/location`, {
+  await request(API_BASE, `/v1/sessions/${sessionId}/location`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ lat, lng }),
   })
 }
 
-export async function consolidate(sessionId: string): Promise<{ facts_written: number; digest: string }> {
-  const res = await fetch(`${API_BASE}/v1/sessions/${sessionId}/consolidate`, { method: 'POST' })
-  if (!res.ok) throw new Error(`整理失败：${res.status}`)
-  return res.json()
+export function consolidate(sessionId: string): Promise<{ facts_written: number; digest: string }> {
+  return request(API_BASE, `/v1/sessions/${sessionId}/consolidate`, { method: 'POST' })
 }
 
 export interface ClearProfileResult {
@@ -245,10 +237,8 @@ export interface ClearProfileResult {
   digest: string
 }
 
-export async function clearProfile(): Promise<ClearProfileResult> {
-  const res = await fetch(`${API_BASE}/v1/memory/profile`, { method: 'DELETE' })
-  if (!res.ok) throw new Error(`清空失败：${res.status}`)
-  return res.json()
+export function clearProfile(): Promise<ClearProfileResult> {
+  return request(API_BASE, '/v1/memory/profile', { method: 'DELETE' })
 }
 
 /** 时间线 → 聊天气泡。只保留 USER / ASSISTANT，工具结果对用户没有意义。 */

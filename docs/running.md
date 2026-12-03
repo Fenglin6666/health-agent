@@ -87,6 +87,9 @@ cd knowledge-service && .venv/Scripts/python.exe -m uvicorn app.main:app --port 
 cd web && npm install && npm run dev
 ```
 
+前端 dev server 按前缀分两路代理：`/api` → 8080（对话、记忆），`/user-api` → 8082（注册、登录）。
+**要试登录注册，第 3 步的账号服务必须开着**，不然页面会报"请求失败：500"。
+
 第 2 步的 `unset` 不是洁癖：`HA_LLM_BASE_URL` 残留会让主服务绕过网关直连上游，而它没有密钥，结果是 401——报错看起来像模型服务挂了，实际是自己把网关跳过了。
 
 ## 四、没有密钥也能跑

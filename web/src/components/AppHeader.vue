@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useAuth } from '../composables/useAuth'
+
 defineProps<{
   stats: Record<string, number>
   drawerOpen: boolean
@@ -8,6 +10,8 @@ const emit = defineEmits<{
   (e: 'sidebar'): void
   (e: 'drawer'): void
 }>()
+
+const { authed, email } = useAuth()
 </script>
 
 <template>
@@ -36,6 +40,9 @@ const emit = defineEmits<{
       拦截 {{ (stats.off_topic ?? 0) + (stats.greeting ?? 0) + (stats.redflag ?? 0) }}
       · 转接 {{ stats.handoff ?? 0 }}
     </span>
+
+    <RouterLink v-if="!authed" class="auth-link" to="/login">登录</RouterLink>
+    <span v-else class="who" :title="email">{{ email || '已登录' }}</span>
 
     <button class="profile-btn" :class="{ on: drawerOpen }" title="患者档案与状态流" @click="emit('drawer')">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"

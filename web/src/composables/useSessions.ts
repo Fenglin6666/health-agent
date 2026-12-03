@@ -3,7 +3,6 @@ import { createSession, fetchSession, fetchSessions } from '../api/client'
 import type { SessionSummary } from '../types'
 
 const STORAGE_KEY = 'ha.sessionId'
-const USER_ID = 'local'
 
 /**
  * 会话列表与当前会话。
@@ -34,14 +33,14 @@ export function useSessions() {
 
   async function load(): Promise<void> {
     try {
-      sessions.value = await fetchSessions(USER_ID)
+      sessions.value = await fetchSessions()
     } catch {
       sessions.value = []
     }
   }
 
   async function createNew(): Promise<string> {
-    const s = await createSession(USER_ID)
+    const s = await createSession()
     currentId.value = s.session_id
     persist(s.session_id)
     await load()
