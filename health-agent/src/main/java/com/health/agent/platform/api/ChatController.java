@@ -93,11 +93,11 @@ public class ChatController {
         // 1. 归属只从身份来：登录了就是那个账号，没登录就是匿名。请求里说什么都不算
         RequestIdentity.Caller who = identity.caller(auth);
         Session session = sessions.create(who.userId(), who.tenantId());
-        // 2. 返回会话标识、租户、画像，前端拿到就能直接开始对话
+        // 2. 返回会话标识、租户、画像，前端拿到就能直接开始对话；匿名没有画像
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("session_id", session.id());
         out.put("tenant_id", session.tenantId());
-        out.put("profile_digest", digestBuilder.build(session.scopedUserId()));
+        out.put("profile_digest", session.memoryOwner().map(digestBuilder::build).orElse(""));
         return out;
     }
 
@@ -114,8 +114,13 @@ public class ChatController {
             @RequestHeader(value = "Authorization", required = false) String auth) {
         // 1. 只看得到自己的：userId 以前是查询参数，现在只能从令牌里来
         RequestIdentity.Caller who = identity.caller(auth);
-        // 2. 截断交给存储层，这里不重复判断
         Map<String, Object> out = new LinkedHashMap<>();
+        // 2. 匿名会话之间没有区别，一列就会把所有人的对话列给自己，所以干脆不列（ADR-0009）
+        if (who.userId().isBlank()) {
+            out.put("sessions", List.of());
+            return out;
+        }
+        // 3. 截断交给存储层，这里不重复判断
         out.put("sessions", sessions.list(who.tenantId(), who.userId(), limit));
         return out;
     }
@@ -477,7 +482,7 @@ public class ChatController {
         // 3. 回写入条数和最新画像，前端据此判断有没有新事实
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("facts_written", written);
-        out.put("digest", digestBuilder.build(session.scopedUserId()));
+        out.put("digest", session.memoryOwner().map(digestBuilder::build).orElse(""));
         return out;
     }
 

@@ -12,6 +12,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Librarian：会话结束后把对话整理成结构化事实，写入 append-only 账本，并检出矛盾。
@@ -72,38 +73,44 @@ public class Librarian {
 
     /** 同步整理，返回写入的条数。评测和手动触发用这个。 */
     public int consolidate(Session session) {
-        // 1. 对话太短不值得抽，省一次模型调用
+        // 1. 匿名不落记忆：这是整个匿名开关的唯一执行点，判断本身在 OwnerKey
+        Optional<String> owner = session.memoryOwner();
+        if (owner.isEmpty()) {
+            return 0;
+        }
+
+        // 2. 对话太短不值得抽，省一次模型调用
         String transcript = buildTranscript(session);
         if (transcript.length() < MIN_TRANSCRIPT_CHARS) {
             return 0;
         }
 
-        // 2. 一次抽取同时要事实和习惯，提示词只读一次
+        // 3. 一次抽取同时要事实和习惯，提示词只读一次
         String system = prompts.load("prompts/librarian/extract.v1.md");
         String raw = llm.generate(LlmClient.LlmRequest.of(
                 model, system, List.of(Message.user(transcript))));
 
-        // 3. 习惯先写：它不查矛盾、直接覆盖，和事实互不影响
+        // 4. 习惯先写：它不查矛盾、直接覆盖，和事实互不影响
         JsonNode root = parseJson(raw);
-        writeHabits(session, root.path("habits"));
+        writeHabits(owner.get(), root.path("habits"));
 
-        // 4. 事实要逐条比矛盾再写，所以放在习惯之后
+        // 5. 事实要逐条比矛盾再写，所以放在习惯之后
         JsonNode facts = root.path("facts");
         if (!facts.isArray()) {
             return 0;
         }
         int written = 0;
         for (JsonNode f : facts) {
-            if (recordFact(session, f)) {
+            if (recordFact(owner.get(), f)) {
                 written++;
             }
         }
-        // 5. 返回写入条数，调用方据此决定要不要打日志
+        // 6. 返回写入条数，调用方据此决定要不要打日志
         return written;
     }
 
     /** 写一条事实。先检测矛盾再写——写完再比就分不清哪条是旧的。返回是否写入。 */
-    private boolean recordFact(Session session, JsonNode f) {
+    private boolean recordFact(String owner, JsonNode f) {
         // 1. 类型、key、置信度缺一不可，低于 0.6 的一律丢
         FactType type = parseType(f.path("type").asText(""));
         String key = f.path("key").asText("").trim();
@@ -114,28 +121,21 @@ public class Librarian {
         String value = f.path("value").asText(key);
 
         // 2. 先查矛盾再写，写完再比就分不清哪条是旧的
-        for (Contradiction c : detector.detect(session.scopedUserId(), type, key, value, ledger)) {
-            if (!alreadyOpen(session.scopedUserId(), c)) {
+        for (Contradiction c : detector.detect(owner, type, key, value, ledger)) {
+            if (!alreadyOpen(owner, c)) {
                 contradictions.save(c);
                 log.info("contradiction {} {} {} -> {}", c.kind(), key, c.oldValue(), c.newValue());
             }
         }
 
         // 3. 账本只追加，不更新也不删除
-        ledger.append(
-                session.scopedUserId(),
-                type,
-                key,
-                value,
-                confidence,
-                f.path("evidence").asText(""),
-                "librarian"
-        );
+        ledger.append(owner, type, key, value, confidence,
+                f.path("evidence").asText(""), "librarian");
         return true;
     }
 
     /** 写习惯层。和事实不同：不查矛盾、不要求确认、直接覆盖——用户说"以后简短点"就是从现在开始。 */
-    private void writeHabits(Session session, JsonNode node) {
+    private void writeHabits(String owner, JsonNode node) {
         // 1. 模型没给习惯就直接结束，习惯层是可选的
         if (!node.isArray()) {
             return;
@@ -149,7 +149,7 @@ public class Librarian {
                 continue;
             }
             // 3. 直接覆盖旧值，这就是"从现在开始"
-            habits.put(session.scopedUserId(), key, value);
+            habits.put(owner, key, value);
         }
     }
 

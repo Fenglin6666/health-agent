@@ -13,6 +13,7 @@ import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -41,13 +42,13 @@ public class SessionStore {
     }
 
     public Session create(String userId, String tenantId) {
-        // 1. 生成 id 并建会话，userId 缺省按 local 兜底，避免匿名会话互相串
+        // 1. 生成 id 并建会话，userId 空着就按匿名落，不塞占位值
         String id = "s_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
-        Session session = new Session(id, userId == null || userId.isBlank() ? "local" : userId, tenantId);
+        Session session = new Session(id, userId, tenantId);
         // 2. 挂上持久化出口，之后每条消息都会自动落库
         session.attachSink(repo::appendMessage);
         // 3. 工具通过 _owner 拿到用户归属，不让模型填——它不知道，只会编
-        session.put("owner", session.scopedUserId());
+        session.memoryOwner().ifPresent(owner -> session.put("owner", owner));
         // 4. 落库失败不阻断本轮，内存副本照常可用
         try {
             repo.create(session);
@@ -75,7 +76,8 @@ public class SessionStore {
      * <p>只比租户不够：账号都落在同一个默认租户下，光看租户等于谁都能读谁的会话。
      */
     public Optional<Session> find(String id, String tenantId, String userId) {
-        return find(id).filter(s -> s.tenantId().equals(tenantId) && s.userId().equals(userId));
+        return find(id).filter(s -> s.tenantId().equals(tenantId)
+                && Objects.equals(s.userId(), userId));
     }
 
     public Optional<Session> find(String id) {
@@ -89,7 +91,7 @@ public class SessionStore {
         Optional<Session> loaded = repo.load(id);
         loaded.ifPresent(s -> {
             s.attachSink(repo::appendMessage);
-            s.put("owner", s.scopedUserId());
+            s.memoryOwner().ifPresent(owner -> s.put("owner", owner));
             cache.put(id, s);
             lastAccess.put(id, Instant.now());
         });
@@ -123,7 +125,7 @@ public class SessionStore {
         }
         // 3. 库里没有才退回内存缓存兜底，按最后访问时间倒序取最近 n 条
         return cache.values().stream()
-                .filter(s -> s.tenantId().equals(tenantId) && s.userId().equals(userId))
+                .filter(s -> s.tenantId().equals(tenantId) && Objects.equals(s.userId(), userId))
                 // 和 SQL 口径一致：没有消息的会话不是一次对话
                 .filter(s -> s.turnCount() > 0)
                 .sorted(Comparator.comparing(

@@ -9,7 +9,7 @@
 CREATE TABLE IF NOT EXISTS session (
   id            VARCHAR(32)  NOT NULL,
   tenant_id     VARCHAR(64)  NOT NULL,
-  user_id       VARCHAR(128) NOT NULL,
+  user_id       VARCHAR(128) NOT NULL COMMENT '账号 id；空串表示匿名',
   active_agent  VARCHAR(32)  NULL,
   created_at    DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at    DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS message (
 
 CREATE TABLE IF NOT EXISTS fact_ledger (
   id          BIGINT       NOT NULL AUTO_INCREMENT,
-  owner       VARCHAR(200) NOT NULL COMMENT 'tenant:user',
+  owner       VARCHAR(200) NOT NULL COMMENT 'tenant:account:member',
   fact_type   VARCHAR(32)  NOT NULL,
   fact_key    VARCHAR(128) NOT NULL,
   fact_value  VARCHAR(512) NOT NULL,
@@ -150,3 +150,10 @@ CREATE TABLE IF NOT EXISTS message_feedback (
   UNIQUE KEY uk_feedback (tenant_id, session_id, turn, agent),
   KEY idx_rating_time (rating, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='回答反馈';
+
+-- 归属键从两段补到三段（ADR-0003）。`CREATE TABLE IF NOT EXISTS` 不会改已有行，
+-- 所以数据迁移单独一段，靠"还没有两个冒号"判断，重复执行不会叠加成 :self:self。
+UPDATE fact_ledger   SET owner = CONCAT(owner, ':self') WHERE owner NOT LIKE '%:%:%';
+UPDATE fact_current  SET owner = CONCAT(owner, ':self') WHERE owner NOT LIKE '%:%:%';
+UPDATE contradiction SET owner = CONCAT(owner, ':self') WHERE owner NOT LIKE '%:%:%';
+UPDATE user_habit    SET owner = CONCAT(owner, ':self') WHERE owner NOT LIKE '%:%:%';

@@ -18,7 +18,14 @@ docker compose up -d mysql                          # 只需要库
 docker compose --profile knowledge up -d            # 连 ES / Neo4j 一起起（知识服务用）
 ```
 
-独立实例跑在 3307，是为了不动本机 3306 上别的项目的库。默认账号 `ha` / `ha_local_dev`，库名 `health_agent`，建表脚本在 `health-agent/src/main/resources/db/mysql/`。
+独立实例跑在 3307，是为了不动本机 3306 上别的项目的库。默认账号 `ha` / `ha_local_dev`，库名 `health_agent`。compose 只建空库，表结构要手工执行一次：
+
+```bash
+docker exec -i ha-mysql mysql -uha -pha_local_dev health_agent \
+  < health-agent/src/main/resources/db/mysql/schema.sql
+```
+
+脚本末尾带了一段把归属键从两段补到三段的 `UPDATE`（`owner = tenant:account:member`），靠"还没有两个冒号"判断，**重复执行不会叠加**。升级到带这段的版本时**先跑脚本再起服务**：反过来的话，同一条事实会同时存在两段键与三段键，`fact_current` 的主键会挡住迁移。
 
 账号服务用**另一个 schema** `health_user`（同一个 MySQL 实例，不共享表）。建库要 root，所以建表脚本用 root 跑一次：
 

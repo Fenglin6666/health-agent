@@ -2,6 +2,7 @@ package com.health.agent.platform.api;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.health.agent.execute.AgentRuntime;
+import com.health.agent.kernel.domain.Session;
 import com.health.agent.memory.DigestBuilder;
 import com.health.agent.memory.Librarian;
 import com.health.agent.platform.SessionStore;
@@ -66,10 +67,13 @@ class ChatIdentityTest {
     }
 
     @Test
-    void anAnonymousSessionGoesToTheAnonymousOwner() {
+    void anAnonymousSessionHasNoOwner() {
         String id = (String) controller.createSession(null).get("session_id");
+        Session session = sessions.find(id).orElseThrow();
 
-        assertThat(sessions.find(id).orElseThrow().userId()).isEqualTo(RequestIdentity.ANONYMOUS);
+        // 匿名没有账号，也就没有记忆归属——它不叫 "local"，那是个人名不是匿名
+        assertThat(session.userId()).isEqualTo(RequestIdentity.ANONYMOUS);
+        assertThat(session.memoryOwner()).isEmpty();
     }
 
     @Test

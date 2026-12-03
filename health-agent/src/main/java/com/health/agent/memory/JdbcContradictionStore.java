@@ -2,6 +2,7 @@ package com.health.agent.memory;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.PreparedStatementCreator;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 
@@ -10,9 +11,23 @@ import java.sql.Statement;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 
 /** MySQL 版矛盾存储。 */
 public class JdbcContradictionStore implements ContradictionStore {
+
+    private static final RowMapper<Contradiction> ROWS = (rs, i) -> new Contradiction(
+            rs.getLong("id"),
+            rs.getString("owner"),
+            FactType.valueOf(rs.getString("fact_type")),
+            rs.getString("fact_key"),
+            Contradiction.Kind.valueOf(rs.getString("kind")),
+            Contradiction.Severity.valueOf(rs.getString("severity")),
+            rs.getString("old_value"),
+            rs.getString("new_value"),
+            rs.getString("detail"),
+            Contradiction.Status.valueOf(rs.getString("status")),
+            toInstant(rs.getTimestamp("created_at")));
 
     private final JdbcTemplate jdbc;
 
@@ -67,19 +82,18 @@ public class JdbcContradictionStore implements ContradictionStore {
                         ORDER BY id DESC
                         LIMIT ?
                         """.formatted(extraWhere),
-                (rs, i) -> new Contradiction(
-                        rs.getLong("id"),
-                        rs.getString("owner"),
-                        FactType.valueOf(rs.getString("fact_type")),
-                        rs.getString("fact_key"),
-                        Contradiction.Kind.valueOf(rs.getString("kind")),
-                        Contradiction.Severity.valueOf(rs.getString("severity")),
-                        rs.getString("old_value"),
-                        rs.getString("new_value"),
-                        rs.getString("detail"),
-                        Contradiction.Status.valueOf(rs.getString("status")),
-                        toInstant(rs.getTimestamp("created_at"))),
-                owner, limit);
+                ROWS, owner, limit);
+    }
+
+    @Override
+    public Optional<Contradiction> find(long id, String owner) {
+        // owner 一起进 WHERE：只按 id 查，等于把别人的 id 猜对就能改别人的记录
+        return jdbc.query("""
+                        SELECT id, owner, fact_type, fact_key, kind, severity, old_value, new_value,
+                               detail, status, created_at
+                        FROM contradiction
+                        WHERE id = ? AND owner = ?
+                        """, ROWS, id, owner).stream().findFirst();
     }
 
     @Override

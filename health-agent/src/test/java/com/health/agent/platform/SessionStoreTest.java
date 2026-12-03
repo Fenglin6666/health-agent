@@ -42,8 +42,16 @@ class SessionStoreTest {
     }
 
     @Test
-    void scopedUserIdIncludesTenant() {
+    void memoryOwnerIsThreeSegmentsIncludingTenant() {
         Session s = store.create("u1", "tenant-a");
-        assertEquals("tenant-a:u1", s.scopedUserId());
+        assertEquals("tenant-a:u1:self", s.memoryOwner().orElseThrow());
+    }
+
+    @Test
+    void anAnonymousSessionHasNoMemoryOwner() {
+        // 匿名不是"叫 local 的账号"：它没有归属，所以账本、画像都挂不上去
+        Session s = store.create(null);
+        assertTrue(s.memoryOwner().isEmpty());
+        assertTrue(s.userId().isBlank());
     }
 }

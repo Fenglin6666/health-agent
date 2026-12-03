@@ -1,5 +1,6 @@
 package com.health.agent.platform.api;
 
+import com.health.agent.kernel.domain.OwnerKey;
 import com.health.agent.memory.Contradiction;
 import com.health.agent.memory.ContradictionStore;
 import com.health.agent.memory.DigestBuilder;
@@ -7,6 +8,7 @@ import com.health.agent.memory.FactLedger;
 import com.health.agent.memory.HabitStore;
 import com.health.agent.memory.ProfileAggregator;
 import com.health.agent.memory.ProfilePage;
+import com.health.agent.platform.identity.RequestIdentity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.LinkedHashMap;
@@ -15,6 +17,8 @@ import java.util.Map;
 
 /**
  * 记忆档案与矛盾处理：档案页、待确认矛盾、确认/驳回。
+ *
+ * <p>归属只从令牌来。以前 userId 是查询参数，改一个字符串就能读别人的档案。
  */
 @RestController
 @RequestMapping("/api/v1/memory")
@@ -25,24 +29,26 @@ public class MemoryController {
     private final DigestBuilder digestBuilder;
     private final FactLedger ledger;
     private final HabitStore habits;
+    private final RequestIdentity identity;
 
     public MemoryController(ProfileAggregator aggregator,
                             ContradictionStore contradictions,
                             DigestBuilder digestBuilder,
                             FactLedger ledger,
-                            HabitStore habits) {
+                            HabitStore habits,
+                            RequestIdentity identity) {
         this.aggregator = aggregator;
         this.contradictions = contradictions;
         this.digestBuilder = digestBuilder;
         this.ledger = ledger;
         this.habits = habits;
+        this.identity = identity;
     }
 
     @GetMapping("/profile")
     public Map<String, Object> profile(
-            @RequestParam(defaultValue = "default") String tenantId,
-            @RequestParam(defaultValue = "local") String userId) {
-        String owner = owner(tenantId, userId);
+            @RequestHeader(value = "Authorization", required = false) String auth) {
+        String owner = ownerOf(auth);
         List<ProfilePage> pages = aggregator.build(owner);
 
         Map<String, Object> out = new LinkedHashMap<>();
@@ -56,11 +62,10 @@ public class MemoryController {
 
     @GetMapping("/contradictions")
     public Map<String, Object> list(
-            @RequestParam(defaultValue = "default") String tenantId,
-            @RequestParam(defaultValue = "local") String userId,
+            @RequestHeader(value = "Authorization", required = false) String auth,
             @RequestParam(defaultValue = "open") String status,
             @RequestParam(defaultValue = "20") int limit) {
-        String owner = owner(tenantId, userId);
+        String owner = ownerOf(auth);
         List<Contradiction> rows = "open".equalsIgnoreCase(status)
                 ? contradictions.open(owner)
                 : contradictions.list(owner, limit);
@@ -73,6 +78,7 @@ public class MemoryController {
 
     @PostMapping("/contradictions/{id}/resolve")
     public Map<String, Object> resolve(@PathVariable long id,
+                                       @RequestHeader(value = "Authorization", required = false) String auth,
                                        @RequestParam(defaultValue = "RESOLVED") String status) {
         Contradiction.Status target;
         try {
@@ -80,6 +86,9 @@ public class MemoryController {
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException("status 只能是 RESOLVED / DISMISSED");
         }
+        // 认不出归属就当作不存在：只按 id 认，等于谁都能改别人的待确认项
+        contradictions.find(id, ownerOf(auth)).orElseThrow(
+                () -> new ApiErrors.NotFound("contradiction not found: " + id));
         boolean ok = contradictions.resolve(id, target);
         return Map.of("ok", ok, "id", id, "status", target.name());
     }
@@ -87,15 +96,13 @@ public class MemoryController {
     /**
      * 清空患者画像：账本 + 投影 + 矛盾 + 习惯层，不删对话。
      *
-     * @param tenantId 租户
-     * @param userId   用户
+     * @param auth 令牌
      * @return 清理结果与清空后的摘要
      */
     @DeleteMapping("/profile")
     public Map<String, Object> clearProfile(
-            @RequestParam(defaultValue = "default") String tenantId,
-            @RequestParam(defaultValue = "local") String userId) {
-        String owner = owner(tenantId, userId);
+            @RequestHeader(value = "Authorization", required = false) String auth) {
+        String owner = ownerOf(auth);
         int facts = ledger.clear(owner);
         int conflicts = contradictions.clear(owner);
         habits.clear(owner);
@@ -118,7 +125,14 @@ public class MemoryController {
                 "contradictions", contradictions.count());
     }
 
-    private static String owner(String tenantId, String userId) {
-        return tenantId + ":" + userId;
+    /**
+     * 调用者的归属键，匿名时是空串。
+     *
+     * @param auth Authorization 头
+     * @return 空串不可能是任何人的归属键，所以匿名读到的永远是空档案
+     */
+    private String ownerOf(String auth) {
+        RequestIdentity.Caller who = identity.caller(auth);
+        return OwnerKey.ofAccount(who.tenantId(), who.userId()).orElse("");
     }
 }

@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -38,6 +39,12 @@ public class InMemoryContradictionStore implements ContradictionStore {
                 .sorted(Comparator.comparingLong(Contradiction::id).reversed())
                 .toList());
         return all.size() <= limit ? all : all.subList(0, limit);
+    }
+
+    @Override
+    public Optional<Contradiction> find(long id, String owner) {
+        // 1. 归属不符和不存在一样返回空，调用方统一按 404 处理
+        return Optional.ofNullable(rows.get(id)).filter(c -> c.owner().equals(owner));
     }
 
     @Override

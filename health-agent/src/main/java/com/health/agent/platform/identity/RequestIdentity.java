@@ -11,8 +11,8 @@ import com.health.agent.platform.api.ApiErrors;
  */
 public class RequestIdentity {
 
-    /** 匿名会话的归属：没有账号可归，落到这个固定值上。 */
-    public static final String ANONYMOUS = "local";
+    /** 匿名调用者没有账号：空账号就是匿名，不是某个叫 local 的账号。 */
+    public static final String ANONYMOUS = "";
 
     private static final String PREFIX = "Bearer ";
 

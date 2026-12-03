@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -36,9 +37,9 @@ public class Session {
     }
 
     public Session(String id, String userId, String tenantId) {
-        // 1. 三个字段直接落，tenantId 缺省时兜底成默认租户
+        // 1. 三个字段直接落，tenantId 缺省时兜底成默认租户；userId 空着就是匿名，不塞占位值
         this.id = id;
-        this.userId = userId;
+        this.userId = userId == null ? "" : userId;
         this.tenantId = tenantId == null || tenantId.isBlank() ? DEFAULT_TENANT : tenantId;
     }
 
@@ -55,11 +56,12 @@ public class Session {
     }
 
     /**
-     * 带租户作用域的用户标识，用于账本、画像这类跨会话存储。
+     * 这次对话的记忆归属。
+     *
+     * @return 匿名会话为空——账本、画像、习惯都不归任何人
      */
-    public String scopedUserId() {
-        // 用字符串前缀拼接而非改存储层接口：账本本就按字符串 key 存，加前缀即可隔离。
-        return tenantId + ":" + userId;
+    public Optional<String> memoryOwner() {
+        return OwnerKey.ofAccount(tenantId, userId);
     }
 
     public String activeAgent() {
