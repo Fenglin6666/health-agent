@@ -31,7 +31,8 @@
   /c/Users/邓枫林/.m2/wrapper/dists/apache-maven-3.9.16/56ba1f9f/bin/mvn test -B
   ```
 
-  77 个测试，约 38 秒，当前全绿。
+  154 个测试（health-agent 94 + user-service 54 + llm-gateway 6），当前全绿。
+  端到端另有一条 `tools/e2e_walk.py`，要真起服务，**不进 CI**。
 
 - **写 Markdown 之后要归一换行**。`.gitattributes` 是 `eol=lf`，Windows 上的脚本会把 `\n` 写成 `\r\n`，一次批量写就让整个目录显示为全量修改。收尾跑 `sed -i 's/\r$//'`
 - **issue 投影到 Gitee 企业议题，不是 GitHub**。11 张 user-service 工单挂在需求 `IKYW3H` 下。企业议题的创建端点是 `POST /repos/{owner}/issues`（`owner` 填**空间地址**），不是 `/repos/{owner}/{repo}/issues`——后者对企业仓库返回 404。详见 `docs/agents/issue-tracker.md`

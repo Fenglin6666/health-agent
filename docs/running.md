@@ -98,7 +98,10 @@ cd web && npm install && npm run dev
 export HA_LLM_OFFLINE=true
 ```
 
-主服务不调模型，用固定逻辑走完整链路：域外过滤、路由、红旗中断、安全闸门、记忆抽取都在，只是回答是模板文案。**验证流程本身够用**，验证回答质量不够。
+主服务不调模型，用固定逻辑走完整链路：域外过滤、路由、红旗中断、安全闸门都在，只是回答是模板文案。**验证流程本身够用**，验证回答质量不够。
+
+**记忆抽取是例外**：`Librarian` 会照常被调用，但离线桩返回的是模板文案而不是结构化事实，
+所以抽出来是 0 条、画像一直是空的。2026-12-03 实测过，别拿离线模式去验"还记得上次说的事"。
 
 `start.bat` 找不到 key 时会自动这么做（先看 `HA_LLM_API_KEY`，再看 `_launch/llm-key.txt`）。要用真模型，把 `_launch/llm-key.txt.example` 复制成 `llm-key.txt` 填进去。
 
@@ -172,3 +175,23 @@ cp _launch/mail.txt.example _launch/mail.txt   # 填 HA_MAIL_FROM 与授权码
 | user-service | 8082 | `/health` |
 | knowledge-service | 8001 | `/health` |
 | MySQL | 3307 | TCP 可连 |
+
+## 八、端到端走一遍
+
+单测验的是"各自对"，这条脚本验的是"拼起来还能用"：
+
+```bash
+# user-service 要用 console 发信通道，验证码打到日志里，脚本从那儿取
+java -jar user-service/target/user-service-0.1.0-SNAPSHOT.jar \
+     --server.port=8082 --ha.mail.mode=console > /tmp/us.log 2>&1
+
+python tools/e2e_walk.py --log /tmp/us.log
+```
+
+六步：无令牌 401 → 注册 → 登录 → 问一句 → 新会话仍记着 → 再登一次踢掉前两枚令牌。
+卡住会直接说卡在第几步；通过时退出码 0。**不进 CI**（要真起服务）。
+
+不给 `--log` 也行，脚本会停下来问你那六位数字。只走 HTTP，前端不用起。
+
+`--log` 那条路在 Windows 的 Git Bash 里也能用（`/tmp/us.log` 就是 Git Bash 的临时目录）。
+用 PowerShell 起服务的话，重定向要写成 `> $env:TEMP\us.log`，再把同一个路径给 `--log`。
