@@ -1,0 +1,37 @@
+# QQ 邮箱发件配置（只给 user-service 用）
+
+复制这个文件为 `_launch/mail.txt`，把两个值填上。真文件在 `.gitignore` 里，不会被提交。
+
+```
+HA_USER_MAIL_MODE=smtp
+HA_MAIL_FROM=你的QQ邮箱@qq.com
+HA_MAIL_PASSWORD=十六位授权码
+```
+
+## 授权码不是登录密码
+
+QQ 邮箱要用「授权码」而不是 QQ 密码登录 SMTP：
+
+1. 打开 <https://mail.qq.com> → 设置 → 账号与安全 → 安全设置
+2. 找到「POP3/IMAP/SMTP/Exchange/CardDAV/CalDAV 服务」
+3. 开启「IMAP/SMTP 服务」（会要手机发一条短信验证）
+4. 生成的 16 位授权码就是 `HA_MAIL_PASSWORD` 的值
+
+`HA_MAIL_FROM` 与 `spring.mail.username` 是同一个邮箱地址，不用填两遍。
+
+## 怎么验
+
+```bash
+curl -X POST localhost:8082/auth/code \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"你的QQ邮箱@qq.com","purpose":"register"}'
+```
+
+命令返回 `{"status":"sent"}`，并且收件箱（或垃圾箱）里出现一封「健康管家验证码」，就是通了。
+
+发不出去时先看 user-service 窗口的最后一段异常：认证失败是授权码错，连接超时是网络或端口被挡
+（465 是 SSL，别改成 587 却保留 `ssl.enable=true`）。
+
+## 别把 `smtp` 当上线配置
+
+发件人是个人邮箱，进垃圾箱的概率不低。上线前换成有域名与 SPF/DKIM 的通道，只改这一个实现。

@@ -1,0 +1,51 @@
+server:
+  port: ${HA_USER_PORT:8082}
+
+spring:
+  application:
+    name: user-service
+  autoconfigure:
+    exclude:
+      # 本项目用 JdbcTemplate 手写 SQL，没有 Repository 接口。这个自动配置会在启动时
+      # 无条件拿一条连接探测方言，把 `ha.persistence.mode=memory` 拖去连库。
+      - org.springframework.boot.autoconfigure.data.jdbc.JdbcRepositoriesAutoConfiguration
+  datasource:
+    # 独立 schema（health_user），与主服务的 health_agent 不共享表
+    url: ${HA_USER_DB_URL:jdbc:mysql://localhost:3307/health_user?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false}
+    username: ${HA_DB_USER:ha}
+    password: ${HA_DB_PASSWORD:ha_local_dev}
+    hikari:
+      maximum-pool-size: 8
+      minimum-idle: 2
+      connection-timeout: 3000
+      max-lifetime: 1800000
+  # 只有 ha.mail.mode=smtp 才会真的连；console / memory 模式下这些值只是躺着
+  mail:
+    host: ${HA_SMTP_HOST:smtp.qq.com}
+    port: ${HA_SMTP_PORT:465}
+    username: ${HA_MAIL_FROM:}
+    # QQ 邮箱这里不是登录密码，是「设置 → 账户 → 开启 SMTP 服务」后拿到的那串授权码
+    password: ${HA_MAIL_PASSWORD:}
+    default-encoding: UTF-8
+    properties:
+      mail.smtp.auth: true
+      mail.smtp.ssl.enable: true
+      # 没有超时的 SMTP 会让 /auth/code 一直挂着，前端看起来像服务死了
+      mail.smtp.connectiontimeout: 5000
+      mail.smtp.timeout: 5000
+      mail.smtp.writetimeout: 5000
+
+ha:
+  # jdbc=连不上就启动失败（默认）；memory=显式关闭持久化，仅本地调试与单测
+  persistence:
+    mode: ${HA_USER_PERSISTENCE_MODE:jdbc}
+  mail:
+    # console=把验证码打到日志（本地开发）；memory=只留在内存（单测取码用）；smtp=真的发出去
+    mode: ${HA_USER_MAIL_MODE:console}
+    # smtp 模式的发件地址，必须与 spring.mail.username 是同一个邮箱
+    from: ${HA_MAIL_FROM:}
+
+logging:
+  level:
+    root: INFO
+    com.health.user: DEBUG

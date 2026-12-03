@@ -86,6 +86,7 @@ health-agent :8080           access · orchestration · capability · kernel
   │                          safety · memory · knowledge · evaluation
   ├──▶ llm-gateway :8081 ──▶ DeepSeek / 任意 OpenAI 兼容端点（唯一持密钥的进程）
   ├──▶ knowledge-service :8001 ──▶ ES / Neo4j / bge 重排 / OCR
+  ├──▶ user-service :8082 ──▶ 账号 / 令牌 / 验证码（独立 schema health_user）
   ▼
 MySQL :3307                  会话 / 事件 / 事实 / 评测跑批
 ```

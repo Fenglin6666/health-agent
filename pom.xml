@@ -12,6 +12,7 @@
 
   <modules>
     <module>health-agent</module>
+    <module>user-service</module>
     <module>llm-gateway</module>
   </modules>
 

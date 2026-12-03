@@ -37,6 +37,13 @@ if not exist "llm-gateway\target\llm-gateway-0.1.0-SNAPSHOT.jar" (
   pause
   exit /b 1
 )
+if not exist "user-service\target\user-service-0.1.0-SNAPSHOT.jar" (
+  echo [ERROR] Missing user-service jar: user-service\target\user-service-0.1.0-SNAPSHOT.jar
+  echo         Build it first:  mvn clean package -DskipTests
+  echo.
+  pause
+  exit /b 1
+)
 echo [OK] jars found
 
 REM ---------- 3. MySQL ----------
@@ -66,7 +73,14 @@ if not errorlevel 1 (
   pause
   exit /b 1
 )
-echo [OK] ports 8080 / 8081 are free
+call :port_busy 8082
+if not errorlevel 1 (
+  echo [ERROR] Port 8082 is already in use. Run stop.bat first.
+  echo.
+  pause
+  exit /b 1
+)
+echo [OK] ports 8080 / 8081 / 8082 are free
 
 REM ---------- 5. model key ----------
 set "LLM_KEY=%HA_LLM_API_KEY%"
@@ -104,7 +118,21 @@ if "%HA_LLM_OFFLINE%"=="false" (
   echo Skipping llm-gateway ^(offline mode^)
 )
 
-REM ---------- 7. core ----------
+REM ---------- 7. user-service ----------
+echo Starting user-service on 8082 ...
+start "user-service :8082" cmd /k "_launch\run-user.bat"
+call :wait_http 8082 /health 60
+if errorlevel 1 (
+  echo [ERROR] user-service did not become healthy within 60s.
+  echo         Check the "user-service" window for the real error.
+  echo         Missing schema health_user? See user-service db/mysql/schema.sql
+  echo.
+  pause
+  exit /b 1
+)
+echo [OK] user-service is up
+
+REM ---------- 8. core ----------
 echo Starting health-agent core on 8080 ...
 start "health-agent core :8080" cmd /k "_launch\run-core.bat"
 call :wait_http 8080 /api/v1/routing/stats 90
@@ -117,7 +145,7 @@ if errorlevel 1 (
 )
 echo [OK] core is up
 
-REM ---------- 8. knowledge (optional) ----------
+REM ---------- 9. knowledge (optional) ----------
 if exist "knowledge-service\.venv\Scripts\python.exe" (
   echo Starting knowledge-service on 8001 ...
   start "knowledge-service :8001" cmd /k "_launch\run-knowledge.bat"
@@ -125,7 +153,7 @@ if exist "knowledge-service\.venv\Scripts\python.exe" (
   echo [WARN] knowledge-service venv not found - skipped
 )
 
-REM ---------- 9. web (optional) ----------
+REM ---------- 10. web (optional) ----------
 set "WEB_STARTED=0"
 if exist "web\package.json" (
   if exist "web\node_modules" (
@@ -139,7 +167,7 @@ if exist "web\package.json" (
   echo [WARN] web\package.json not found - skipped
 )
 
-REM ---------- 10. browser ----------
+REM ---------- 11. browser ----------
 if "%WEB_STARTED%"=="1" (
   start "" powershell -NoProfile -WindowStyle Hidden -Command "Start-Sleep 6; Start-Process 'http://localhost:5173'"
 ) else (
@@ -152,6 +180,7 @@ echo   All set.
 echo.
 echo   web        http://localhost:5173
 echo   core       http://localhost:8080
+echo   user       http://localhost:8082
 if "%HA_LLM_OFFLINE%"=="false" echo   gateway    http://localhost:8081
 echo   knowledge  http://localhost:8001
 echo.
