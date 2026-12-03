@@ -69,6 +69,15 @@ public class SessionStore {
         return find(id).filter(s -> s.tenantId().equals(tenantId));
     }
 
+    /**
+     * 取会话并核对归属。
+     *
+     * <p>只比租户不够：账号都落在同一个默认租户下，光看租户等于谁都能读谁的会话。
+     */
+    public Optional<Session> find(String id, String tenantId, String userId) {
+        return find(id).filter(s -> s.tenantId().equals(tenantId) && s.userId().equals(userId));
+    }
+
     public Optional<Session> find(String id) {
         // 1. 缓存命中就直接用，并刷新空闲计时，避免热会话被淘汰
         Session cached = cache.get(id);

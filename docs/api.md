@@ -7,7 +7,7 @@
 | | |
 |---|---|
 | 前缀 | `/api/v1` |
-| 租户 | 请求头 `X-Tenant-Id`，缺省落 `default` 租户；只做格式校验（`[a-z0-9_-]{1,32}`），真正的身份认证还没做 |
+| 身份 | 请求头 `Authorization: Bearer <token>`。**没带就是匿名**，照常能问，只是这段对话不留记忆；带了但令牌不成立回 401，不会悄悄降级成匿名。租户随身份走，客户端给不了 |
 | 编码 | 请求与响应均 UTF-8 JSON；对话接口返回 `text/event-stream` |
 | 错误体 | `{"code":"10001","message":"...","retryable":false}`——404 为 `10001`，400 为 `10002`；账号服务另有 401 `10003`、423 `10004`（锁住）、429 `10005`（发得太频），后两个 `retryable` 为 `true` |
 
@@ -31,7 +31,7 @@
 ```bash
 curl -N -X POST localhost:8080/api/v1/sessions/$SID/messages \
   -H 'Content-Type: application/json' \
-  -H 'X-Tenant-Id: default' \
+  -H "Authorization: Bearer $TOKEN" \
   -d '{"text":"头疼三天了","age":30}'
 ```
 

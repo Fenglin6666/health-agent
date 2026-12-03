@@ -3,9 +3,13 @@ package com.health.agent.platform.feedback;
 import com.health.agent.kernel.domain.Session;
 import com.health.agent.platform.SessionStore;
 import com.health.agent.platform.api.ApiErrors;
+import com.health.agent.platform.identity.InMemoryIdentityPort;
+import com.health.agent.platform.identity.RequestIdentity;
 import com.health.agent.platform.persistence.InMemorySessionRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -27,8 +31,11 @@ class FeedbackControllerTest {
     void setUp() {
         sessions = new SessionStore(new InMemorySessionRepository());
         repo = new InMemoryFeedbackRepository();
-        controller = new FeedbackController(repo, sessions);
-        Session s = sessions.create("u1", "tenant-a");
+        // 两个人的令牌都有效，但会话只属于 u1：越权要回 404，不能回 401（那会暴露"这个会话存在"）
+        RequestIdentity identity = new RequestIdentity(new InMemoryIdentityPort(
+                Map.of("tok-u1", "u1", "tok-u2", "u2")));
+        controller = new FeedbackController(repo, sessions, identity);
+        Session s = sessions.create("u1", Session.DEFAULT_TENANT);
         sessionId = s.id();
     }
 
@@ -38,13 +45,13 @@ class FeedbackControllerTest {
 
     @Test
     void acceptsUpWithoutReason() {
-        controller.submit(req("up", null), "tenant-a");
+        controller.submit(req("up", null), "Bearer tok-u1");
         assertThat(repo.count()).isEqualTo(1);
     }
 
     @Test
     void downRequiresReason() {
-        assertThatThrownBy(() -> controller.submit(req("down", ""), "tenant-a"))
+        assertThatThrownBy(() -> controller.submit(req("down", ""), "Bearer tok-u1"))
                 .isInstanceOf(ApiErrors.BadRequest.class)
                 .hasMessageContaining("reason");
         assertThat(repo.count()).isZero();
@@ -52,21 +59,21 @@ class FeedbackControllerTest {
 
     @Test
     void rejectsUnknownRating() {
-        assertThatThrownBy(() -> controller.submit(req("meh", null), "tenant-a"))
+        assertThatThrownBy(() -> controller.submit(req("meh", null), "Bearer tok-u1"))
                 .isInstanceOf(ApiErrors.BadRequest.class);
     }
 
     @Test
-    void rejectsForeignTenantAsNotFound() {
+    void rejectsAnotherAccountsSessionAsNotFound() {
         // 不存在和存在但无权都返回 404，不用状态码差异暴露别人的会话是否存在
-        assertThatThrownBy(() -> controller.submit(req("up", null), "tenant-b"))
+        assertThatThrownBy(() -> controller.submit(req("up", null), "Bearer tok-u2"))
                 .isInstanceOf(ApiErrors.NotFound.class);
     }
 
     @Test
     void repeatedFeedbackOverwrites() {
-        controller.submit(req("down", "不准确"), "tenant-a");
-        controller.submit(req("up", null), "tenant-a");
+        controller.submit(req("down", "不准确"), "Bearer tok-u1");
+        controller.submit(req("up", null), "Bearer tok-u1");
         assertThat(repo.count()).isEqualTo(1);
     }
 
@@ -74,7 +81,7 @@ class FeedbackControllerTest {
     void commentIsTruncated() {
         String longComment = "x".repeat(500);
         controller.submit(new FeedbackController.Request(
-                sessionId, 1, "doctor", "down", "其他", longComment), "tenant-a");
+                sessionId, 1, "doctor", "down", "其他", longComment), "Bearer tok-u1");
         assertThat(repo.count()).isEqualTo(1);
     }
 }

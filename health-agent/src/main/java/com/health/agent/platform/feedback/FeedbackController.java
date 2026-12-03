@@ -2,7 +2,7 @@ package com.health.agent.platform.feedback;
 
 import com.health.agent.platform.SessionStore;
 import com.health.agent.platform.api.ApiErrors;
-import com.health.agent.platform.api.TenantResolver;
+import com.health.agent.platform.identity.RequestIdentity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -21,10 +21,12 @@ public class FeedbackController {
 
     private final FeedbackRepository repo;
     private final SessionStore sessions;
+    private final RequestIdentity identity;
 
-    public FeedbackController(FeedbackRepository repo, SessionStore sessions) {
+    public FeedbackController(FeedbackRepository repo, SessionStore sessions, RequestIdentity identity) {
         this.repo = repo;
         this.sessions = sessions;
+        this.identity = identity;
     }
 
     public record Request(
@@ -40,9 +42,9 @@ public class FeedbackController {
     @PostMapping
     public Map<String, Object> submit(
             @RequestBody Request req,
-            @RequestHeader(value = "X-Tenant-Id", required = false) String tenant) {
+            @RequestHeader(value = "Authorization", required = false) String auth) {
 
-        String t = TenantResolver.resolve(tenant);
+        RequestIdentity.Caller who = identity.caller(auth);
 
         // 校验顺序刻意是参数 → 归属 → 落库：先 400 挡格式，再 404 挡越权，
         // 反过来会出现"参数非法但已写入"的脏数据
@@ -60,10 +62,10 @@ public class FeedbackController {
             throw new ApiErrors.BadRequest("reason is required when rating=down");
         }
 
-        sessions.find(req.sessionId(), t).orElseThrow(
+        sessions.find(req.sessionId(), who.tenantId(), who.userId()).orElseThrow(
                 () -> new ApiErrors.NotFound("session not found: " + req.sessionId()));
 
-        repo.upsert(new Feedback(t, req.sessionId(), req.turn(),
+        repo.upsert(new Feedback(who.tenantId(), req.sessionId(), req.turn(),
                 req.agent(), req.rating(), req.reason(), req.comment()));
 
         Map<String, Object> out = new LinkedHashMap<>();

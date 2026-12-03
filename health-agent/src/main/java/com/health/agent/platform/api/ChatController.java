@@ -7,6 +7,7 @@ import com.health.agent.kernel.domain.Session;
 import com.health.agent.memory.DigestBuilder;
 import com.health.agent.memory.Librarian;
 import com.health.agent.platform.SessionStore;
+import com.health.agent.platform.identity.RequestIdentity;
 import com.health.agent.platform.persistence.TurnEvent;
 import com.health.agent.platform.persistence.TurnEventStore;
 import com.health.agent.routing.OffTopicFilter;
@@ -55,6 +56,7 @@ public class ChatController {
     private final DigestBuilder digestBuilder;
     private final Librarian librarian;
     private final TurnEventStore turnEvents;
+    private final RequestIdentity identity;
     private final com.fasterxml.jackson.databind.ObjectMapper mapper;
     /** 红旗规则开关。可关是为了能验证它到底有没有用：关掉跑同一批用例，看模型自己能不能识别急症。 */
     @Value("${ha.safety.redflag-hint:true}")
@@ -70,6 +72,7 @@ public class ChatController {
                           DigestBuilder digestBuilder,
                           Librarian librarian,
                           TurnEventStore turnEvents,
+                          RequestIdentity identity,
                           com.fasterxml.jackson.databind.ObjectMapper mapper) {
         this.sessions = sessions;
         this.redFlags = redFlags;
@@ -80,16 +83,16 @@ public class ChatController {
         this.digestBuilder = digestBuilder;
         this.librarian = librarian;
         this.turnEvents = turnEvents;
+        this.identity = identity;
         this.mapper = mapper;
     }
 
     @PostMapping("/sessions")
     public Map<String, Object> createSession(
-            @RequestHeader(value = "X-Tenant-Id", required = false) String tenantId,
-            @RequestBody(required = false) CreateRequest request) {
-        // 1. 先解析租户再落库：创建时存 "Tenant-A"、查询时解析成 "tenant-a"，会出现刚建的会话列表里看不到
-        Session session = sessions.create(request == null ? null : request.userId(),
-                TenantResolver.resolve(tenantId));
+            @RequestHeader(value = "Authorization", required = false) String auth) {
+        // 1. 归属只从身份来：登录了就是那个账号，没登录就是匿名。请求里说什么都不算
+        RequestIdentity.Caller who = identity.caller(auth);
+        Session session = sessions.create(who.userId(), who.tenantId());
         // 2. 返回会话标识、租户、画像，前端拿到就能直接开始对话
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("session_id", session.id());
@@ -107,24 +110,25 @@ public class ChatController {
      */
     @GetMapping("/sessions")
     public Map<String, Object> listSessions(
-            @RequestParam(defaultValue = "local") String userId,
             @RequestParam(defaultValue = "20") int limit,
-            @RequestHeader(value = "X-Tenant-Id", required = false) String tenant) {
-        // 1. 租户解析和创建时同一套，否则列表里查不到自己刚建的会话
-        String t = TenantResolver.resolve(tenant);
+            @RequestHeader(value = "Authorization", required = false) String auth) {
+        // 1. 只看得到自己的：userId 以前是查询参数，现在只能从令牌里来
+        RequestIdentity.Caller who = identity.caller(auth);
         // 2. 截断交给存储层，这里不重复判断
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("sessions", sessions.list(t, userId, limit));
+        out.put("sessions", sessions.list(who.tenantId(), who.userId(), limit));
         return out;
     }
 
     @PostMapping(value = "/sessions/{id}/messages", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter send(@PathVariable String id, @RequestBody ChatRequest request,
-                           @RequestHeader(value = "X-Tenant-Id", required = false) String tenant) {
-        // 1. 30 秒是兜底超时，正常收尾走 complete
+                           @RequestHeader(value = "Authorization", required = false) String auth) {
+        // 1. 鉴权在这一刻做完：这一轮一旦开始就不再回头看，中途被踢也要把话说完
+        RequestIdentity.Caller who = identity.caller(auth);
+        // 2. 30 秒是兜底超时，正常收尾走 complete
         SseEmitter emitter = new SseEmitter(30_000L);
-        // 2. 编排放虚拟线程，接口立刻返回，token 边生成边推
-        executor.execute(() -> handle(id, request, TenantResolver.resolve(tenant), emitter));
+        // 3. 编排放虚拟线程，接口立刻返回，token 边生成边推
+        executor.execute(() -> handle(id, request, who, emitter));
         // 3. emitter 交给 Spring 托管，这里不 complete
         return emitter;
     }
@@ -132,9 +136,9 @@ public class ChatController {
     /** 读会话历史，前端刷新后靠它恢复对话。只返回 USER / ASSISTANT——工具结果又长又对用户没意义。 */
     @GetMapping("/sessions/{id}")
     public Map<String, Object> session(@PathVariable String id,
-                                       @RequestHeader(value = "X-Tenant-Id", required = false) String tenant) {
+                                       @RequestHeader(value = "Authorization", required = false) String auth) {
         // 1. 会话不存在直接 404，不返回空历史
-        Session session = sessions.find(id, TenantResolver.resolve(tenant)).orElseThrow(
+        Session session = findOwned(id, auth).orElseThrow(
                 () -> new ApiErrors.NotFound("session not found: " + id));
         // 2. 只留用户和助手两类消息，工具结果对用户没意义
         var history = session.messages().stream()
@@ -165,9 +169,9 @@ public class ChatController {
      */
     @GetMapping("/sessions/{id}/timeline")
     public Map<String, Object> timeline(@PathVariable String id,
-                                        @RequestHeader(value = "X-Tenant-Id", required = false) String tenant) {
+                                        @RequestHeader(value = "Authorization", required = false) String auth) {
         // 1. 会话不存在直接 404，不返回空时间线
-        Session session = sessions.find(id, TenantResolver.resolve(tenant)).orElseThrow(
+        Session session = findOwned(id, auth).orElseThrow(
                 () -> new ApiErrors.NotFound("session not found: " + id));
 
         // 2. 消息按"第几条 USER"归轮，顺便编上全局序号
@@ -254,6 +258,12 @@ public class ChatController {
         return out;
     }
 
+    /** 按"这次是谁"取会话；别人账号的会话一律当不存在。 */
+    private Optional<Session> findOwned(String id, String auth) {
+        RequestIdentity.Caller who = identity.caller(auth);
+        return sessions.find(id, who.tenantId(), who.userId());
+    }
+
     private Object parseDetail(String json) {
         // 1. 空 detail 当空对象，前端不用判 null
         if (json == null || json.isBlank()) {
@@ -273,10 +283,10 @@ public class ChatController {
         return stats.snapshot();
     }
 
-    private void handle(String id, ChatRequest request, String tenantId, SseEmitter emitter) {
+    private void handle(String id, ChatRequest request, RequestIdentity.Caller who, SseEmitter emitter) {
         try {
             // 1. 取会话并记下用户原话，后面每一步都基于这条消息
-            Session session = prepare(id, request, tenantId);
+            Session session = prepare(id, request, who);
             // 2. 红旗扫描只产出提示，不产出固定话术
             Optional<RedFlag> flag = scanRedFlag(request);
             // 3. 域外过滤放在路由之前：挡掉就省一次模型调用
@@ -298,9 +308,9 @@ public class ChatController {
     }
 
     /** 取会话、挂当轮图片、记用户原话。只发图时存占位符，否则刷新后是个空气泡。 */
-    private Session prepare(String id, ChatRequest request, String tenantId) {
+    private Session prepare(String id, ChatRequest request, RequestIdentity.Caller who) {
         // 1. 会话必须已存在，找不到就 404，不顺手新建
-        Session session = sessions.find(id, tenantId).orElseThrow(
+        Session session = sessions.find(id, who.tenantId(), who.userId()).orElseThrow(
                 () -> new ApiErrors.NotFound("session not found: " + id));
         // 2. 图片只挂当轮，下一轮不再带
         boolean hasImage = request.imageBase64() != null && !request.imageBase64().isBlank();
@@ -458,9 +468,9 @@ public class ChatController {
     /** 手动触发一次记忆整理，返回写入条数与最新画像。 */
     @PostMapping("/sessions/{id}/consolidate")
     public Map<String, Object> consolidate(@PathVariable String id,
-                                           @RequestHeader(value = "X-Tenant-Id", required = false) String tenant) {
+                                           @RequestHeader(value = "Authorization", required = false) String auth) {
         // 1. 会话不存在直接 404
-        Session session = sessions.find(id, TenantResolver.resolve(tenant)).orElseThrow(
+        Session session = findOwned(id, auth).orElseThrow(
                 () -> new ApiErrors.NotFound("session not found: " + id));
         // 2. 同步整理一次，手动触发要能立刻看到结果
         int written = librarian.consolidate(session);
@@ -474,9 +484,9 @@ public class ChatController {
     /** 设置会话位置，供 place agent 查附近药店。坐标用高德坐标系（GCJ-02）。 */
     @PostMapping("/sessions/{id}/location")
     public Map<String, Object> setLocation(@PathVariable String id, @RequestBody LocationRequest request,
-                                           @RequestHeader(value = "X-Tenant-Id", required = false) String tenant) {
+                                           @RequestHeader(value = "Authorization", required = false) String auth) {
         // 1. 会话不存在直接 404
-        Session session = sessions.find(id, TenantResolver.resolve(tenant)).orElseThrow(
+        Session session = findOwned(id, auth).orElseThrow(
                 () -> new ApiErrors.NotFound("session not found: " + id));
         // 2. 坐标存会话，place agent 查附近药店时从这里读
         session.put("lat", request.lat());
@@ -501,8 +511,6 @@ public class ChatController {
     private record Reply(SseEmitter emitter, Session session, String agent, Map<String, Object> meta) {}
 
     public record LocationRequest(double lat, double lng) {}
-
-    public record CreateRequest(String userId) {}
 
     /** @param imageBase64 当轮图片（base64，不带 data: 前缀）。不落库、不进历史。 */
     public record ChatRequest(String text, Integer age, String imageBase64) {}
