@@ -12,6 +12,25 @@
 
 `.scratch/` **要提交**，不要加进 `.gitignore`——它就是 tracker 本体，不提交等于没记。
 
+## Gitee 是投影，不是第二个 tracker
+
+`.scratch/` 是**唯一真相**：内容和状态都只在这里改。Gitee Issues 是它的投影，用来看看板、在手机上看进度。单向、可重跑、幂等。
+
+```bash
+python tools/sync_gitee_issues.py user-service            # 真同步
+python tools/sync_gitee_issues.py user-service --dry-run  # 只打印要做什么
+```
+
+- 脚本只读文件、只写 Gitee。**唯一会写回文件的是 `Gitee: #N` 那一行**，它是幂等键——第二次跑靠它更新，不会重复创建
+- `**Status:**` 的值直接变成 Gitee 标签；`wontfix` / `resolved` 会顺手关掉 issue
+- 令牌从 `_launch/gitee-token.txt` 读，或环境变量 `GITEE_TOKEN`
+
+**不要在 Gitee 上直接改工单内容或标题**——下一次同步会覆盖掉。可以在 issue 里评论，评论不会被覆盖。
+
+**不要反过来同步**（Gitee → 文件）。方案 B 的失败模式就是"两边都能改"，一旦双向，两份都不能信。要改状态，改文件里的 `Status:` 行，然后跑一次脚本。
+
+Gitee 个人版没有原生阻塞依赖，所以 `Blocked by` 只是一行文字，机器排不出就绪前沿——**要看前沿就看 `.scratch/` 里的文件**。
+
 ## 这个仓库里另外三处，别混用
 
 | 位置 | 是什么 | 状态 |
