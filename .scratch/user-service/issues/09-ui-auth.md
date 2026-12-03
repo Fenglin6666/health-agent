@@ -6,6 +6,8 @@
 
 **Status:** ready-for-agent
 
+Gitee: #IL00LP
+
 - [ ] 三个界面各自可达，共用同一套错误提示样式（不各写一份）
 - [ ] 注册页有 60 秒倒计时，走完才能重发验证码
 - [ ] 登录成功后令牌存 `localStorage`，后续请求带 `Authorization: Bearer`

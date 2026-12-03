@@ -6,6 +6,8 @@
 
 **Status:** ready-for-agent
 
+Gitee: #IL00LJ
+
 - [ ] 邮箱加密码登录返回令牌，`introspect` 能通过
 - [ ] 同一账号再登录一次，**第一枚令牌 `introspect` 返回 401**（`account_id` 唯一约束落地）
 - [ ] 连续 5 次密码错后锁 5 分钟，返回 423；第 6 次即使密码正确也被拒

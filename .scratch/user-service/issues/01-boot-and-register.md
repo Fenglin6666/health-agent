@@ -6,6 +6,8 @@
 
 **Status:** ready-for-agent
 
+Gitee: #IL00LH
+
 - [ ] `mvn -pl user-service test` 能跑；`start.bat` 拉起第 6 个进程后 `curl localhost:8082/health` 返回 200
 - [ ] curl 三步（发码 → 取码 → 注册）拿到令牌，响应里不含密码字段
 - [ ] `token` 表存的是 `sha256` 哈希，库里搜不到令牌明文

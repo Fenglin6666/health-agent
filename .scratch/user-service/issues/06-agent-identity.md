@@ -6,6 +6,8 @@
 
 **Status:** ready-for-agent
 
+Gitee: #IL00LM
+
 - [ ] `IdentityPort` 有 HTTP 与内存两个 adapter；**不启动 user-service 时，主服务全部单测仍然全绿**
 - [ ] 不带令牌问一轮，照常流式回答（匿名）
 - [ ] 带令牌问一轮，落库的会话 `user_id` 是那个账号
