@@ -32,7 +32,6 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import subprocess
 import sys
 import urllib.error
 import urllib.parse
@@ -114,6 +113,9 @@ def call(method: str, path: str, token: str, payload: dict | None = None):
     except urllib.error.HTTPError as error:
         detail = error.read().decode(errors="replace")
         raise SystemExit(f"{method} {path} → {error.code}\n{detail}")
+    except urllib.error.URLError as error:
+        # 断网、DNS 挂了、代理没起：这些不该甩一屏堆栈，人只需要知道"连不上"
+        raise SystemExit(f"{method} {path} → 连不上 gitee：{error.reason}")
 
 
 def resolve_parent_id(config: dict, token: str) -> int | None:

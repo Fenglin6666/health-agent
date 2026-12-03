@@ -4,7 +4,10 @@ import java.time.Instant;
 import java.util.Optional;
 
 /**
- * 验证码存取。一封发出去的信一行，用完不删——发信频率与猜错次数都要靠这些行算。
+ * 验证码存取。一封发出去的信一行，用完不删——猜错次数要靠这些行算。
+ *
+ * <p>发信频率不在这里：那是 {@link MailThrottle} 的事，因为它要的是"锁一行再算"，
+ * 用这些行去数永远差一个并发窗口。
  */
 public interface VerificationCodeRepository {
 
@@ -13,9 +16,6 @@ public interface VerificationCodeRepository {
 
     /** 该邮箱 + 用途下最近一条未消费的码。 */
     Optional<VerificationCode> findLatestUnconsumed(String email, CodePurpose purpose);
-
-    /** 该邮箱从 since 起一共发过几封信（不分用途）。 */
-    int countSentSince(String email, Instant since);
 
     void markConsumed(long id, Instant at);
 

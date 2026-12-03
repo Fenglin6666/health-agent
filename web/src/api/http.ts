@@ -58,6 +58,17 @@ export function setUnauthorizedHandler(fn: UnauthorizedHandler): void {
   onUnauthorized = fn
 }
 
+/**
+ * 令牌不作数时的**唯一出口**：抹掉它，再通知外面（一般送回登录页）。
+ *
+ * <p>普通请求和 SSE 都走这里。散开写一次，就会有一个人被留在报错页上——
+ * 他手里那枚令牌已经死了，界面却还在假装登录着。
+ */
+export function endSession(): void {
+  setToken('')
+  onUnauthorized()
+}
+
 /** 带上令牌的请求头。流式请求也要用它，否则匿名与登录会走成两条路。 */
 export function authHeaders(extra: Record<string, string> = {}): Record<string, string> {
   const headers: Record<string, string> = { ...extra }
@@ -80,8 +91,7 @@ export async function request<T>(base: string, path: string, init: RequestInit =
   if (!res.ok) {
     const err = await toError(res)
     if (res.status === 401 && token.value) {
-      setToken('')
-      onUnauthorized()
+      endSession()
     }
     throw err
   }

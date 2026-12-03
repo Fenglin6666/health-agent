@@ -4,6 +4,7 @@ import com.health.agent.kernel.api.AgentConfig;
 import com.health.agent.kernel.api.Decision;
 import com.health.agent.kernel.api.KernelResult;
 import com.health.agent.kernel.api.RunBudget;
+import com.health.agent.kernel.domain.Message;
 import com.health.agent.kernel.domain.Session;
 import com.health.agent.kernel.infra.KernelListener;
 import com.health.agent.kernel.infra.LlmClient;
@@ -121,9 +122,9 @@ public class AgentKernel {
      */
     private String streamAnswer(AgentConfig cfg, Session session, Consumer<String> onToken) {
         // 1. 在历史后面补一句"现在给最终回答"，让它停止思考直接输出
-        List<com.health.agent.kernel.domain.Message> messages =
+        List<Message> messages =
                 new ArrayList<>(session.recent(historyWindow));
-        messages.add(com.health.agent.kernel.domain.Message.user(
+        messages.add(Message.user(
                 "现在给出最终回答。直接输出给用户看的正文，不要 JSON，不要解释你在做什么。"));
 
         // 2. 请求不带工具定义，但必须带当轮图片：决策那步看得到图、这步看不到，

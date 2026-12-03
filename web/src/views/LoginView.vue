@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import AuthField from '../components/AuthField.vue'
 import AuthShell from '../components/AuthShell.vue'
 import { useAuth } from '../composables/useAuth'
+import { safeRedirect } from '../utils/redirect'
 
 const route = useRoute()
 const router = useRouter()
@@ -23,8 +24,8 @@ async function submit(): Promise<void> {
   busy.value = true
   try {
     await signIn(email.value.trim(), password.value)
-    const back = typeof route.query.redirect === 'string' ? route.query.redirect : '/'
-    await router.replace(back)
+    // 回跳目标来自 URL，不能直接交给 router.replace
+    await router.replace(safeRedirect(route.query.redirect))
   } catch (e) {
     error.value = (e as Error).message
   } finally {

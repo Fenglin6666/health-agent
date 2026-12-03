@@ -7,12 +7,15 @@ import com.health.user.account.InMemoryAccountRepository;
 import com.health.user.account.JdbcAccountRepository;
 import com.health.user.account.JdbcAddressRepository;
 import com.health.user.auth.InMemoryLoginAttemptRepository;
+import com.health.user.auth.InMemoryMailThrottle;
 import com.health.user.auth.InMemoryTokenRepository;
 import com.health.user.auth.InMemoryVerificationCodeRepository;
 import com.health.user.auth.JdbcLoginAttemptRepository;
+import com.health.user.auth.JdbcMailThrottle;
 import com.health.user.auth.JdbcTokenRepository;
 import com.health.user.auth.JdbcVerificationCodeRepository;
 import com.health.user.auth.LoginAttemptRepository;
+import com.health.user.auth.MailThrottle;
 import com.health.user.auth.TokenRepository;
 import com.health.user.auth.VerificationCodeRepository;
 import org.springframework.beans.factory.annotation.Value;
@@ -42,6 +45,12 @@ public class PersistenceConfig {
         return memory(mode)
                 ? new InMemoryVerificationCodeRepository()
                 : new JdbcVerificationCodeRepository(jdbc);
+    }
+
+    @Bean
+    public MailThrottle mailThrottle(JdbcTemplate jdbc,
+                                     @Value("${ha.persistence.mode:jdbc}") String mode) {
+        return memory(mode) ? new InMemoryMailThrottle() : new JdbcMailThrottle(jdbc);
     }
 
     @Bean

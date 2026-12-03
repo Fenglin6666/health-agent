@@ -52,14 +52,6 @@ public class JdbcVerificationCodeRepository implements VerificationCodeRepositor
     }
 
     @Override
-    public int countSentSince(String email, Instant since) {
-        Integer n = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM verification_code WHERE email = ? AND created_at >= ?",
-                Integer.class, email, Timestamp.from(since));
-        return n == null ? 0 : n;
-    }
-
-    @Override
     public void markConsumed(long id, Instant at) {
         jdbc.update("UPDATE verification_code SET consumed_at = ? WHERE id = ?", Timestamp.from(at), id);
     }

@@ -27,15 +27,21 @@ public class VerificationCodeService {
     private static final String EXPIRED = "验证码已过期，请重新获取";
     private static final String MISMATCH = "验证码不正确";
 
+    /** 发信的规矩收在这一个常量里：冷却、窗口、上限，别在调用处再重复数字。 */
+    private static final MailThrottle.Rule SEND_RULE =
+            new MailThrottle.Rule(RESEND_COOLDOWN, HOURLY_WINDOW, HOURLY_LIMIT);
+
     private final VerificationCodeRepository codes;
+    private final MailThrottle throttle;
     private final AccountRepository accounts;
     private final MailGateway mail;
     private final Clock clock;
     private final SecureRandom random = new SecureRandom();
 
-    public VerificationCodeService(VerificationCodeRepository codes, AccountRepository accounts,
-                                   MailGateway mail, Clock clock) {
+    public VerificationCodeService(VerificationCodeRepository codes, MailThrottle throttle,
+                                   AccountRepository accounts, MailGateway mail, Clock clock) {
         this.codes = codes;
+        this.throttle = throttle;
         this.accounts = accounts;
         this.mail = mail;
         this.clock = clock;
@@ -49,7 +55,9 @@ public class VerificationCodeService {
     public void send(String email, CodePurpose purpose) {
         String to = Email.normalize(email);
         Instant now = clock.instant();
-        limitSending(to, now);
+        // 冷却与每小时上限在一次调用里判完并记账：拆成"先查后写"两步，
+        // 两个并发请求就能同时过关，把限制绕过去
+        requireAllowedToSend(to, now);
 
         String code = String.format("%06d", random.nextInt(1_000_000));
         // 每一封都写一行可用的码，哪怕这一封根本不会把它寄出去。
@@ -97,12 +105,15 @@ public class VerificationCodeService {
         }
     }
 
-    private void limitSending(String email, Instant now) {
-        if (codes.countSentSince(email, now.minus(RESEND_COOLDOWN)) > 0) {
-            throw ApiException.tooManyRequests("验证码刚发过，请 " + RESEND_COOLDOWN.toSeconds() + " 秒后再试");
-        }
-        if (codes.countSentSince(email, now.minus(HOURLY_WINDOW)) >= HOURLY_LIMIT) {
-            throw ApiException.tooManyRequests("这个邮箱一小时内已经发了 " + HOURLY_LIMIT + " 封，请稍后再试");
+    private void requireAllowedToSend(String email, Instant now) {
+        MailThrottle.Gate gate = throttle.tryAcquire(email, now, SEND_RULE);
+        switch (gate) {
+            case ALLOWED -> {
+            }
+            case COOLDOWN -> throw ApiException.tooManyRequests(
+                    "验证码刚发过，请 " + RESEND_COOLDOWN.toSeconds() + " 秒后再试");
+            case HOURLY_LIMIT -> throw ApiException.tooManyRequests(
+                    "这个邮箱一小时内已经发了 " + HOURLY_LIMIT + " 封，请稍后再试");
         }
     }
 }

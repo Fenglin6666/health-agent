@@ -1,5 +1,7 @@
 package com.health.user.auth;
 
+import com.health.user.api.ApiException;
+
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
@@ -73,7 +75,7 @@ public class TokenService {
     public String authenticate(String value) {
         return introspect(value)
                 .map(Token::accountId)
-                .orElseThrow(() -> com.health.user.api.ApiException.unauthorized(EXPIRED_OR_UNKNOWN));
+                .orElseThrow(() -> ApiException.unauthorized(EXPIRED_OR_UNKNOWN));
     }
 
     /**

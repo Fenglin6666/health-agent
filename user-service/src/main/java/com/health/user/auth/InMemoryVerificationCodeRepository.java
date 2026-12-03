@@ -32,17 +32,6 @@ public class InMemoryVerificationCodeRepository implements VerificationCodeRepos
     }
 
     @Override
-    public synchronized int countSentSince(String email, Instant since) {
-        int n = 0;
-        for (VerificationCode c : rows) {
-            if (c.email().equals(email) && !c.createdAt().isBefore(since)) {
-                n++;
-            }
-        }
-        return n;
-    }
-
-    @Override
     public synchronized void markConsumed(long id, Instant at) {
         mutate(id, c -> new VerificationCode(c.id(), c.email(), c.purpose(), c.codeHash(),
                 c.createdAt(), c.expiresAt(), at, c.attempts()));

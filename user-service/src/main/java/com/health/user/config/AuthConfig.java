@@ -11,6 +11,7 @@ import com.health.user.auth.PasswordService;
 import com.health.user.auth.RegistrationService;
 import com.health.user.auth.TokenRepository;
 import com.health.user.auth.TokenService;
+import com.health.user.auth.MailThrottle;
 import com.health.user.auth.VerificationCodeRepository;
 import com.health.user.auth.VerificationCodeService;
 import com.health.user.mail.MailGateway;
@@ -43,10 +44,11 @@ public class AuthConfig {
 
     @Bean
     public VerificationCodeService verificationCodeService(VerificationCodeRepository codes,
+                                                           MailThrottle throttle,
                                                            AccountRepository accounts,
                                                            MailGateway mail,
                                                            Clock clock) {
-        return new VerificationCodeService(codes, accounts, mail, clock);
+        return new VerificationCodeService(codes, throttle, accounts, mail, clock);
     }
 
     @Bean

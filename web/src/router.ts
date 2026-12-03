@@ -25,6 +25,6 @@ router.beforeEach((to) => {
   if (OPEN.has(String(to.name)) || token.value) {
     return true
   }
-  // 记住原来想去哪，登录完直接送过去，不用再点一次
+  // 记住原来想去哪，登录完直接送过去，不用再点一次。回跳前登录页会再过一道 safeRedirect
   return { name: 'login', query: { redirect: to.fullPath } }
 })

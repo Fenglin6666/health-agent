@@ -5,7 +5,7 @@
 import type {
   ChatMessage, GeoResult, SessionSummary, StreamEvent,
 } from '../types'
-import { authHeaders, request, setToken } from './http'
+import { ApiError, authHeaders, endSession, request } from './http'
 
 /**
  * 本地开发走 Vite 代理直连 8080；线上走站点 Edge Function 反代。
@@ -126,9 +126,10 @@ export async function sendMessage(
     signal: options.signal,
   })
   if (res.status === 401) {
-    // 令牌在这一轮开始前就不作数了：抹掉它，让统一出口把人送回登录页
-    setToken('')
-    throw new Error('登录已失效，请重新登录')
+    // 流式这条路也是 401：走和普通请求同一个出口，否则这里只留下一条报错，
+    // 人明明已经被踢了却还停在对话页上
+    endSession()
+    throw new ApiError('登录已失效，请重新登录', 401)
   }
   if (!res.ok || !res.body) throw new Error(`请求失败：${res.status}`)
 
