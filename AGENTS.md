@@ -34,7 +34,7 @@
   77 个测试，约 38 秒，当前全绿。
 
 - **写 Markdown 之后要归一换行**。`.gitattributes` 是 `eol=lf`，Windows 上的脚本会把 `\n` 写成 `\r\n`，一次批量写就让整个目录显示为全量修改。收尾跑 `sed -i 's/\r$//'`
-- **issue 发到 GitHub 镜像 `Fenglin6666/health-agent`**，不是 Gitee。`gh` 会从 `origin`（Gitee）推断仓库然后失败，所以每次显式带 `--repo`
+- **issue 投影到 Gitee 企业议题，不是 GitHub**。11 张 user-service 工单挂在需求 `IKYW3H` 下。企业议题的创建端点是 `POST /repos/{owner}/issues`（`owner` 填**空间地址**），不是 `/repos/{owner}/{repo}/issues`——后者对企业仓库返回 404。详见 `docs/agents/issue-tracker.md`
 - **开发仓库在 Gitee（`origin`），代码镜像在 GitHub（`github`）**。推送走 SSH，已经通了；Gitee 令牌只用于 OpenAPI
 - 本地密钥放 `_launch/llm-key.txt`、`_launch/gitee-token.txt`，都已 gitignore。只提交 `.example`
 
@@ -47,7 +47,7 @@
 
 ### Issue tracker
 
-规格与工单是 `.scratch/<feature>/` 下的 markdown 文件，不推远端。见 `docs/agents/issue-tracker.md`。
+`.scratch/<feature>/` 下的 markdown 是**唯一真相**，Gitee 议题是它的单向投影（用来看板与手机看进度），不是第二个 tracker。`Status:` 行只改文件，改完跑一次同步脚本。见 `docs/agents/issue-tracker.md`。
 
 ### Triage labels
 
