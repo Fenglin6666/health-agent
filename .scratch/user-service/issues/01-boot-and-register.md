@@ -19,5 +19,9 @@ Gitee: #IL00LH
 
 ## Comments
 
-2026-12-03：QQ SMTP 通道已接（`SmtpMailGateway` + `_launch/mail.txt`），**真发一封信还没验**——
-需要本人的 QQ 邮箱授权码。验法见 `_launch/mail.txt.example`。
+2026-12-03：QQ SMTP 通道已接（`SmtpMailGateway` + `_launch/mail.txt`，`run-user.bat` 逐行 `set`）。
+
+同日实测：用真实启动脚本起服务，`POST /auth/code` 发给发件人自己的 QQ 邮箱 → 200、耗时 2.4 秒
+（含 TLS 握手与投递），日志里没有 `[mail:console]`（说明走的是 smtp 而不是控制台），
+`verification_code` 表留下一条 `REGISTER` 记录。**QQ 的 SMTP 已经接受这封信**；
+落在收件箱还是垃圾箱，要本人看一眼才算数。
