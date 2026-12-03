@@ -25,7 +25,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
 /**
- * 主服务认人：有令牌认账号，没令牌按匿名叫，伪造的头没有任何作用。
+ * 主服务认人：有令牌认账号，没令牌一律 401——这个应用没有匿名使用（ADR-0014）。
  *
  * <p>直接 new 控制器（和仓库里其它接口测试一个路子），不启 user-service——这是"不启它也能跑全部单测"的落点。
  */
@@ -53,27 +53,25 @@ class ChatIdentityTest {
     }
 
     @Test
-    void aTokenAndNoTokenBothWork() {
-        assertThat(controller.createSession(null)).containsKey("session_id");
-        assertThat(controller.createSession("Bearer tok-alice")).containsKey("session_id");
+    void aTokenIsRequiredToStartASession() {
+        assertThatThrownBy(() -> controller.createSession(null))
+                .isInstanceOf(ApiErrors.Unauthorized.class);
     }
 
     @Test
     void aSessionCreatedWithATokenBelongsToThatAccount() {
         String id = (String) controller.createSession("Bearer tok-alice").get("session_id");
 
-        // 落库的 user_id 就是账号：这是 06 的地基，后面所有归属与记忆都挂在这一列上
+        // 落库的 user_id 就是账号：所有归属与记忆都挂在这一列上
         assertThat(sessions.find(id).orElseThrow().userId()).isEqualTo("acc-alice");
     }
 
     @Test
-    void anAnonymousSessionHasNoOwner() {
-        String id = (String) controller.createSession(null).get("session_id");
+    void aSessionAlwaysHasAnOwner() {
+        String id = (String) controller.createSession("Bearer tok-alice").get("session_id");
         Session session = sessions.find(id).orElseThrow();
 
-        // 匿名没有账号，也就没有记忆归属——它不叫 "local"，那是个人名不是匿名
-        assertThat(session.userId()).isEqualTo(RequestIdentity.ANONYMOUS);
-        assertThat(session.memoryOwner()).isEmpty();
+        assertThat(session.memoryOwner()).isEqualTo("default:acc-alice:self");
     }
 
     @Test
@@ -86,10 +84,12 @@ class ChatIdentityTest {
     }
 
     @Test
-    void anAnonymousCallerCannotReadAnAccountsSession() {
+    void noTokenCannotReadAnySession() {
         String id = (String) controller.createSession("Bearer tok-alice").get("session_id");
 
-        assertThatThrownBy(() -> controller.session(id, null)).isInstanceOf(ApiErrors.NotFound.class);
+        // 匿名没有位置了：连"查一下有没有这个会话"的机会都不给
+        assertThatThrownBy(() -> controller.session(id, null))
+                .isInstanceOf(ApiErrors.Unauthorized.class);
     }
 
     @Test
@@ -112,6 +112,6 @@ class ChatIdentityTest {
         assertThatThrownBy(() -> controller.createSession("Bearer expired-token"))
                 .isInstanceOf(ApiErrors.Unauthorized.class);
         // 401 之后不该留下半个会话
-        assertThat((List<?>) controller.listSessions(20, null).get("sessions")).isEmpty();
+        assertThat(sessions.size()).isZero();
     }
 }

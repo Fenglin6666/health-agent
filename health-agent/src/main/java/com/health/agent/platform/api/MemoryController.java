@@ -126,13 +126,13 @@ public class MemoryController {
     }
 
     /**
-     * 调用者的归属键，匿名时是空串。
+     * 调用者的归属键。
      *
      * @param auth Authorization 头
-     * @return 空串不可能是任何人的归属键，所以匿名读到的永远是空档案
+     * @return {@code tenant:account:self}，一律有值——这个应用没有匿名（ADR-0014）
      */
     private String ownerOf(String auth) {
         RequestIdentity.Caller who = identity.caller(auth);
-        return OwnerKey.ofAccount(who.tenantId(), who.userId()).orElse("");
+        return OwnerKey.ofAccount(who.tenantId(), who.userId());
     }
 }

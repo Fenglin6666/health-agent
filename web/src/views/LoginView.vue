@@ -36,7 +36,7 @@ async function submit(): Promise<void> {
 <template>
   <AuthShell
     title="登录"
-    :hint="kicked ? '你已退出，请重新登录' : '登录后，这次的对话会被记住'"
+    :hint="kicked ? '你已退出，请重新登录' : '登录后才能提问。你的健康记忆只归这个账号。'"
     :error="error"
     :busy="busy"
     submit-text="登录"
@@ -52,8 +52,6 @@ async function submit(): Promise<void> {
       还没有账号？<RouterLink to="/register">注册</RouterLink>
       <span class="dot">·</span>
       <RouterLink to="/reset">忘记密码</RouterLink>
-      <span class="dot">·</span>
-      <RouterLink to="/">先不登录，直接问</RouterLink>
     </template>
   </AuthShell>
 </template>

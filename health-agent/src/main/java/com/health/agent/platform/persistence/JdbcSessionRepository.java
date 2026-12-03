@@ -47,7 +47,12 @@ public class JdbcSessionRepository implements SessionRepository {
         }
         SessionRow row = rows.get(0);
 
-        // 2. 再拉全量历史，按 seq 排好序，恢复时顺序才对
+        // 2. 空 user_id 是匿名时代留下的历史行（ADR-0014 起不再产生），没人认领，按不存在处理
+        if (row.userId() == null || row.userId().isBlank()) {
+            return Optional.empty();
+        }
+
+        // 3. 再拉全量历史，按 seq 排好序，恢复时顺序才对
         List<Message> history = jdbc.query("""
                         SELECT role, name, content
                         FROM message WHERE session_id = ? ORDER BY seq
@@ -58,11 +63,11 @@ public class JdbcSessionRepository implements SessionRepository {
                         rs.getString("name")),
                 id);
 
-        // 3. 序号必须取 MAX(seq) 而非条数：中途写失败会留空洞，用条数会让下次追加撞已有行被静默丢弃
+        // 4. 序号必须取 MAX(seq) 而非条数：中途写失败会留空洞，用条数会让下次追加撞已有行被静默丢弃
         Integer maxSeq = jdbc.queryForObject(
                 "SELECT COALESCE(MAX(seq), 0) FROM message WHERE session_id = ?", Integer.class, id);
 
-        // 4. 把历史、序号、当前 agent 一起装回 Session，下次接续才有上下文
+        // 5. 把历史、序号、当前 agent 一起装回 Session，下次接续才有上下文
         Session session = new Session(row.id(), row.userId(), row.tenantId());
         session.restore(history, maxSeq == null ? 0 : maxSeq);
         session.activeAgent(row.activeAgent());

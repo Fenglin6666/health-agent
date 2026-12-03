@@ -1,6 +1,7 @@
 package com.health.agent.platform.api;
 
 import com.health.agent.integration.AmapClient;
+import com.health.agent.platform.identity.RequestIdentity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.LinkedHashMap;
@@ -15,16 +16,21 @@ import java.util.Map;
 public class PlaceController {
 
     private final AmapClient amap;
+    private final RequestIdentity identity;
 
-    public PlaceController(AmapClient amap) {
+    public PlaceController(AmapClient amap, RequestIdentity identity) {
         this.amap = amap;
+        this.identity = identity;
     }
 
     @GetMapping("/nearby")
     public Map<String, Object> nearby(@RequestParam double lat,
                                       @RequestParam double lng,
                                       @RequestParam(defaultValue = "pharmacy") String kind,
-                                      @RequestParam(defaultValue = "3000") int radius) {
+                                      @RequestParam(defaultValue = "3000") int radius,
+                                      @RequestHeader(value = "Authorization", required = false) String auth) {
+        // 0. 这一条要花高德配额，不登录不给用（ADR-0014）
+        identity.caller(auth);
         // 1. kind 只区分医院和药店，其余一律按药店处理
         String type = "hospital".equalsIgnoreCase(kind)
                 ? AmapClient.TYPE_HOSPITAL
@@ -54,7 +60,10 @@ public class PlaceController {
     }
 
     @GetMapping("/geocode")
-    public Map<String, Object> geocode(@RequestParam String address) {
+    public Map<String, Object> geocode(@RequestParam String address,
+                                       @RequestHeader(value = "Authorization", required = false) String auth) {
+        // 同 nearby：解析一次就是一次配额
+        identity.caller(auth);
         // 1. 先试转坐标，转不出来给一句能照着改的提示，而不是空结果
         Map<String, Object> out = new LinkedHashMap<>();
         var geo = amap.geocode(address);
@@ -73,7 +82,9 @@ public class PlaceController {
     }
 
     @GetMapping("/status")
-    public Map<String, Object> status() {
+    public Map<String, Object> status(
+            @RequestHeader(value = "Authorization", required = false) String auth) {
+        identity.caller(auth);
         return Map.of("configured", amap.available());
     }
 }

@@ -11,7 +11,8 @@ const emit = defineEmits<{
   (e: 'drawer'): void
 }>()
 
-const { authed, email } = useAuth()
+// 进得来这个页面说明已经登录，头部只负责显示"是谁"
+const { email } = useAuth()
 </script>
 
 <template>
@@ -41,8 +42,7 @@ const { authed, email } = useAuth()
       · 转接 {{ stats.handoff ?? 0 }}
     </span>
 
-    <RouterLink v-if="!authed" class="auth-link" to="/login">登录</RouterLink>
-    <span v-else class="who" :title="email">{{ email || '已登录' }}</span>
+    <span class="who" :title="email">{{ email || '已登录' }}</span>
 
     <button class="profile-btn" :class="{ on: drawerOpen }" title="患者档案与状态流" @click="emit('drawer')">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"

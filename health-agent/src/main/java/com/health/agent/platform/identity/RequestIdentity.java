@@ -6,13 +6,10 @@ import com.health.agent.platform.api.ApiErrors;
 /**
  * 把请求头变成"这次是谁"。
  *
- * <p>身份只从 {@code Authorization: Bearer} 来。没带令牌是匿名；带了但不被承认是 401——
- * 把它当匿名处理，等于让被踢掉的设备悄悄换了个身份继续用。
+ * <p>身份只从 {@code Authorization: Bearer} 来。没有令牌和令牌不被承认都是 401——
+ * 这个应用不提供匿名使用（ADR-0014），放行无令牌请求等于给登录墙留一个后门。
  */
 public class RequestIdentity {
-
-    /** 匿名调用者没有账号：空账号就是匿名，不是某个叫 local 的账号。 */
-    public static final String ANONYMOUS = "";
 
     private static final String PREFIX = "Bearer ";
 
@@ -23,16 +20,15 @@ public class RequestIdentity {
     }
 
     /**
-     * @throws ApiErrors.Unauthorized 带了令牌但令牌不被承认
+     * @throws ApiErrors.Unauthorized 没带令牌，或令牌不被承认
      */
     public Caller caller(String authorizationHeader) {
         String token = extract(authorizationHeader);
         if (token == null) {
-            return Caller.anonymous();
+            throw new ApiErrors.Unauthorized("请先登录");
         }
         String accountId = identities.accountId(token)
                 .orElseThrow(() -> new ApiErrors.Unauthorized("令牌无效或已过期"));
-        // 租户不再是客户端能决定的东西：账号就是它的租户段，匿名才落默认租户
         return new Caller(Session.DEFAULT_TENANT, accountId);
     }
 
@@ -51,9 +47,5 @@ public class RequestIdentity {
 
     /** 这次请求的归属。租户随身份走，不随请求头走。 */
     public record Caller(String tenantId, String userId) {
-
-        public static Caller anonymous() {
-            return new Caller(Session.DEFAULT_TENANT, ANONYMOUS);
-        }
     }
 }

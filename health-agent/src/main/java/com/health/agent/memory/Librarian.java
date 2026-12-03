@@ -73,39 +73,34 @@ public class Librarian {
 
     /** 同步整理，返回写入的条数。评测和手动触发用这个。 */
     public int consolidate(Session session) {
-        // 1. 匿名不落记忆：这是整个匿名开关的唯一执行点，判断本身在 OwnerKey
-        Optional<String> owner = session.memoryOwner();
-        if (owner.isEmpty()) {
-            return 0;
-        }
-
-        // 2. 对话太短不值得抽，省一次模型调用
+        // 1. 对话太短不值得抽，省一次模型调用
         String transcript = buildTranscript(session);
         if (transcript.length() < MIN_TRANSCRIPT_CHARS) {
             return 0;
         }
 
-        // 3. 一次抽取同时要事实和习惯，提示词只读一次
+        // 2. 一次抽取同时要事实和习惯，提示词只读一次
+        String owner = session.memoryOwner();
         String system = prompts.load("prompts/librarian/extract.v1.md");
         String raw = llm.generate(LlmClient.LlmRequest.of(
                 model, system, List.of(Message.user(transcript))));
 
-        // 4. 习惯先写：它不查矛盾、直接覆盖，和事实互不影响
+        // 3. 习惯先写：它不查矛盾、直接覆盖，和事实互不影响
         JsonNode root = parseJson(raw);
-        writeHabits(owner.get(), root.path("habits"));
+        writeHabits(owner, root.path("habits"));
 
-        // 5. 事实要逐条比矛盾再写，所以放在习惯之后
+        // 4. 事实要逐条比矛盾再写，所以放在习惯之后
         JsonNode facts = root.path("facts");
         if (!facts.isArray()) {
             return 0;
         }
         int written = 0;
         for (JsonNode f : facts) {
-            if (recordFact(owner.get(), f)) {
+            if (recordFact(owner, f)) {
                 written++;
             }
         }
-        // 6. 返回写入条数，调用方据此决定要不要打日志
+        // 5. 返回写入条数，调用方据此决定要不要打日志
         return written;
     }
 

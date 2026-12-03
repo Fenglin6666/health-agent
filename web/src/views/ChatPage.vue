@@ -7,14 +7,12 @@ import ProfileDrawer from '../components/ProfileDrawer.vue'
 import { useSessions } from '../composables/useSessions'
 import { useProfile } from '../composables/useProfile'
 import { useToast } from '../composables/useToast'
-import { useAuth } from '../composables/useAuth'
 import { fetchRoutingStats } from '../api/client'
 
 const sessionsApi = useSessions()
 const { sessions, currentId } = sessionsApi
 const { digest, timeline, consolidateMemory, toggleTimeline, clear, resetTimeline } = useProfile()
 const { show } = useToast()
-const { authed } = useAuth()
 
 const sidebarOpen = ref(false)
 const drawerOpen = ref(false)
@@ -61,12 +59,6 @@ async function onSent(): Promise<void> {
       @sidebar="sidebarOpen = true"
       @drawer="drawerOpen = !drawerOpen"
     />
-
-    <!-- 匿名没有记忆：这句话得摆在他开始打字之前，不是事后解释 -->
-    <p v-if="!authed" class="anon-note">
-      没登录也能问，但这段对话不会留下。
-      <RouterLink to="/login">登录</RouterLink>之后才会被记住。
-    </p>
 
     <ChatView
       :session-id="currentId"

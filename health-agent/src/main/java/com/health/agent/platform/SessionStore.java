@@ -42,13 +42,13 @@ public class SessionStore {
     }
 
     public Session create(String userId, String tenantId) {
-        // 1. 生成 id 并建会话，userId 空着就按匿名落，不塞占位值
+        // 1. 生成 id 并建会话。没有账号就没有会话——匿名已经不是一种状态（ADR-0014）
         String id = "s_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
         Session session = new Session(id, userId, tenantId);
         // 2. 挂上持久化出口，之后每条消息都会自动落库
         session.attachSink(repo::appendMessage);
         // 3. 工具通过 _owner 拿到用户归属，不让模型填——它不知道，只会编
-        session.memoryOwner().ifPresent(owner -> session.put("owner", owner));
+        session.put("owner", session.memoryOwner());
         // 4. 落库失败不阻断本轮，内存副本照常可用
         try {
             repo.create(session);
@@ -91,7 +91,7 @@ public class SessionStore {
         Optional<Session> loaded = repo.load(id);
         loaded.ifPresent(s -> {
             s.attachSink(repo::appendMessage);
-            s.memoryOwner().ifPresent(owner -> s.put("owner", owner));
+            s.put("owner", s.memoryOwner());
             cache.put(id, s);
             lastAccess.put(id, Instant.now());
         });

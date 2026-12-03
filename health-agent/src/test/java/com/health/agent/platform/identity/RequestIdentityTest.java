@@ -12,8 +12,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /**
  * 请求头怎么变成"这次是谁"。
  *
- * <p>三种情况必须分清：没带令牌是匿名、带了坏的令牌是 401、带了好的令牌是那个账号。
- * 把"坏令牌"混进"匿名"，等于让被踢掉的设备换个身份接着用。
+ * <p>只有一条路：令牌换账号。没有令牌、头格式不对、令牌不被承认，一律 401——
+ * 这个应用不提供匿名使用（ADR-0014），放行无令牌请求等于给登录墙留后门。
  */
 class RequestIdentityTest {
 
@@ -21,18 +21,17 @@ class RequestIdentityTest {
     private final RequestIdentity identity = new RequestIdentity(identities);
 
     @Test
-    void noHeaderMeansAnonymous() {
-        RequestIdentity.Caller who = identity.caller(null);
-
-        assertThat(who.userId()).isEqualTo(RequestIdentity.ANONYMOUS);
-        assertThat(who.tenantId()).isEqualTo(Session.DEFAULT_TENANT);
+    void noHeaderIsUnauthorized() {
+        assertThatThrownBy(() -> identity.caller(null)).isInstanceOf(ApiErrors.Unauthorized.class);
     }
 
     @Test
-    void aMalformedHeaderIsTreatedAsAnonymous() {
-        // 不是 Bearer 的头不当成令牌：老前端可能还在发别的东西
-        assertThat(identity.caller("Basic abc").userId()).isEqualTo(RequestIdentity.ANONYMOUS);
-        assertThat(identity.caller("Bearer   ").userId()).isEqualTo(RequestIdentity.ANONYMOUS);
+    void aMalformedHeaderIsUnauthorizedToo() {
+        // 不是 Bearer 的头不当成令牌，但也不能因此放行
+        assertThatThrownBy(() -> identity.caller("Basic abc"))
+                .isInstanceOf(ApiErrors.Unauthorized.class);
+        assertThatThrownBy(() -> identity.caller("Bearer   "))
+                .isInstanceOf(ApiErrors.Unauthorized.class);
     }
 
     @Test
@@ -43,7 +42,7 @@ class RequestIdentityTest {
     }
 
     @Test
-    void aBadTokenIsUnauthorizedNotAnonymous() {
+    void aBadTokenIsUnauthorized() {
         assertThatThrownBy(() -> identity.caller("Bearer not-a-real-token"))
                 .isInstanceOf(ApiErrors.Unauthorized.class);
     }

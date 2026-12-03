@@ -9,7 +9,7 @@
 CREATE TABLE IF NOT EXISTS session (
   id            VARCHAR(32)  NOT NULL,
   tenant_id     VARCHAR(64)  NOT NULL,
-  user_id       VARCHAR(128) NOT NULL COMMENT '账号 id；空串表示匿名',
+  user_id       VARCHAR(128) NOT NULL COMMENT '账号 id；早期匿名会话留下的空串行不再可读',
   active_agent  VARCHAR(32)  NULL,
   created_at    DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at    DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),

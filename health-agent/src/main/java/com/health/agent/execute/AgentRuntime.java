@@ -105,8 +105,8 @@ public class AgentRuntime {
 
     /** 患者画像 + 本轮额外上下文。额外上下文为空时原样返回画像。 */
     private String digestOf(Session session, String extraContext) {
-        // 1. 画像先取出来，没有额外上下文时它就是全部；匿名没有画像
-        String digest = session.memoryOwner().map(digestBuilder::build).orElse("");
+        // 1. 画像先取出来，没有额外上下文时它就是全部
+        String digest = digestBuilder.build(session.memoryOwner());
         // 2. 红旗提示这类额外信息拼在画像后面，让 agent 先看人再看警报
         if (extraContext == null || extraContext.isBlank()) {
             return digest;

@@ -31,10 +31,11 @@ import java.util.Map;
 import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
 /**
- * 记忆按账号隔离：匿名不落，登录才落，落下的只归那一个账号。
+ * 记忆按账号隔离：落下的只归那一个账号，换个人什么都看不到。
  *
  * <p>抽取走一个固定返回的模型桩，别的都是真实现——这样"记不记得住"测的是账本，不是桩。
  */
@@ -84,10 +85,11 @@ class MemoryPerAccountTest {
     }
 
     @Test
-    void anAnonymousTurnWritesNoFacts() {
-        String id = newSession(null);
-
-        assertThat(chat.consolidate(id, null).get("facts_written")).isEqualTo(0);
+    void everyEntryPointNeedsAToken() {
+        // 没有匿名这条路了（ADR-0014）：会话、画像、整理一律 401
+        assertThatThrownBy(() -> chat.createSession(null)).isInstanceOf(ApiErrors.Unauthorized.class);
+        assertThatThrownBy(() -> chat.listSessions(20, null)).isInstanceOf(ApiErrors.Unauthorized.class);
+        assertThatThrownBy(() -> memory.profile(null)).isInstanceOf(ApiErrors.Unauthorized.class);
         assertThat(ledger.size()).isZero();
     }
 
@@ -109,15 +111,6 @@ class MemoryPerAccountTest {
 
         assertThat((List<?>) bobsProfile.get("pages")).isEmpty();
         assertThat(bobsProfile.get("digest")).isEqualTo("");
-    }
-
-    @Test
-    void anAnonymousCallerReadsAnEmptyProfileToo() {
-        String id = newSession("Bearer tok-alice");
-        chat.consolidate(id, "Bearer tok-alice");
-
-        // 以前 userId 是查询参数，谁都能读别人的档案；现在只剩令牌，匿名读到的是空的
-        assertThat((List<?>) memory.profile(null).get("pages")).isEmpty();
     }
 
     @Test

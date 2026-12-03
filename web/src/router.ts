@@ -1,12 +1,10 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import ChatPage from './views/ChatPage.vue'
+import { token } from './api/http'
 
-/**
- * 前端路由。对话页是默认页，登录相关的三张页面按需加载。
- *
- * <p>没有全局的"必须登录"守卫：匿名提问是这个产品的核心场景，
- * 急症的人不该被登录页挡住。需要登录的只有个人页（见 10）。
- */
+/** 不需要登录的页面。其余一律要令牌——这个应用不提供匿名使用（ADR-0014）。 */
+const OPEN = new Set(['login', 'register', 'reset'])
+
 export const router = createRouter({
   history: createWebHistory(),
   routes: [
@@ -16,4 +14,16 @@ export const router = createRouter({
     { path: '/reset', name: 'reset', component: () => import('./views/ResetView.vue') },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
+})
+
+/**
+ * 登录守卫。拦截点放在这里而不是每个页面里：散在页面里迟早漏一个，
+ * 而漏掉的那个就是登录墙上的洞。
+ */
+router.beforeEach((to) => {
+  if (OPEN.has(String(to.name)) || token.value) {
+    return true
+  }
+  // 记住原来想去哪，登录完直接送过去，不用再点一次
+  return { name: 'login', query: { redirect: to.fullPath } }
 })

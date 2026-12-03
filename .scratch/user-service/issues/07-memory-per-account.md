@@ -42,3 +42,6 @@ Gitee: #IL00LN
   实测本地库 786 行（含 `default:local`）全部补成三段，`fact_current` / `user_habit` 的主键没撞。
   顺序有要求：**先跑 schema.sql 再启新版本**——反过来的话，同一条事实会同时有两段键和三段键，`fact_current` 的主键会挡住 UPDATE。
 - 全仓库 155 个测试（health-agent 95 + user-service 54 + llm-gateway 6）全绿，新增 10 个。
+- **2026-12-03 追加：匿名这条被 ADR-0014 推翻**。本单前两条（匿名不落账本、`user_id` 为空跳过抽取）
+  描述的行为已经不存在了——无令牌请求在进业务之前就 401，归属键拿到空账号直接抛异常。
+  三段键、`OwnerKey` 一处拼接、画像接口只认令牌这几条仍然成立。

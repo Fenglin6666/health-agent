@@ -44,14 +44,12 @@ class SessionStoreTest {
     @Test
     void memoryOwnerIsThreeSegmentsIncludingTenant() {
         Session s = store.create("u1", "tenant-a");
-        assertEquals("tenant-a:u1:self", s.memoryOwner().orElseThrow());
+        assertEquals("tenant-a:u1:self", s.memoryOwner());
     }
 
     @Test
-    void anAnonymousSessionHasNoMemoryOwner() {
-        // 匿名不是"叫 local 的账号"：它没有归属，所以账本、画像都挂不上去
-        Session s = store.create(null);
-        assertTrue(s.memoryOwner().isEmpty());
-        assertTrue(s.userId().isBlank());
+    void aSessionWithoutAnAccountIsRejected() {
+        // 没有账号就没有会话——匿名已经不是一种状态了（ADR-0014）
+        assertThrows(IllegalArgumentException.class, () -> store.create(null));
     }
 }

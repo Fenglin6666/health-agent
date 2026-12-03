@@ -38,7 +38,7 @@ async function submit(): Promise<void> {
 <template>
   <AuthShell
     title="注册"
-    hint="注册即登录。之前匿名时的对话不会被认领，从这一刻开始记。"
+    hint="注册即登录。之后你问过的、答过的，都只归这个账号。"
     :error="error"
     :busy="busy"
     submit-text="注册并登录"
@@ -60,8 +60,6 @@ async function submit(): Promise<void> {
 
     <template #alt>
       已经有账号？<RouterLink to="/login">登录</RouterLink>
-      <span class="dot">·</span>
-      <RouterLink to="/">先不登录，直接问</RouterLink>
     </template>
   </AuthShell>
 </template>

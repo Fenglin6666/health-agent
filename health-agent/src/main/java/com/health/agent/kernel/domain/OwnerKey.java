@@ -1,7 +1,5 @@
 package com.health.agent.kernel.domain;
 
-import java.util.Optional;
-
 /**
  * 记忆归属键，形如 {@code tenant:account:member}。拼这个键只经这里（ADR-0003）。
  */
@@ -17,14 +15,15 @@ public final class OwnerKey {
      * 账号的记忆归属。
      *
      * @param tenantId  租户
-     * @param accountId 账号，为空表示匿名
-     * @return 匿名时为空——"匿名不落记忆"只在这里判（ADR-0009）
+     * @param accountId 账号
+     * @return {@code tenant:account:self}
      */
-    public static Optional<String> ofAccount(String tenantId, String accountId) {
+    public static String ofAccount(String tenantId, String accountId) {
+        // 匿名已经没有位置了（ADR-0014）：账号为空是写错了，不是一种状态
         if (accountId == null || accountId.isBlank()) {
-            return Optional.empty();
+            throw new IllegalArgumentException("归属键需要账号");
         }
-        return Optional.of(join(tenantId, accountId, SELF));
+        return join(tenantId, accountId, SELF);
     }
 
     private static String join(String tenantId, String accountId, String memberId) {
