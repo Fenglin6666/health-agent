@@ -1,5 +1,6 @@
 import { computed, ref } from 'vue'
 import {
+  changePassword as changePasswordRequest,
   login as loginRequest,
   logout as logoutRequest,
   register as registerRequest,
@@ -64,6 +65,16 @@ export function useAuth() {
     return sendCode(address, purpose)
   }
 
+  /**
+   * 改密码。服务端当场发一枚新令牌、把旧的作废，所以**这里必须换掉本地那枚**——
+   * 不换的话，下一次请求就会带着已经作废的令牌撞 401，正好把人踢出去，
+   * 而这件事的全部意义就是"不要求重登"。
+   */
+  async function changePassword(oldPassword: string, newPassword: string): Promise<void> {
+    const issued = await changePasswordRequest(oldPassword, newPassword)
+    setToken(issued.token)
+  }
+
   async function resetPassword(address: string, code: string, password: string): Promise<void> {
     // 重设之后服务端会作废全部旧令牌，本地这枚也不能再留着
     await resetPasswordRequest(address, code, password)
@@ -71,5 +82,5 @@ export function useAuth() {
     remember('')
   }
 
-  return { authed, email, signIn, signUp, signOut, requestCode, resetPassword }
+  return { authed, email, signIn, signUp, signOut, requestCode, resetPassword, changePassword }
 }

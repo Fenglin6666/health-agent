@@ -56,7 +56,7 @@ public class PasswordService {
      * 已登录的人用旧密码换新密码，并当场拿到一枚新令牌。
      *
      * @param ip 只为查锁：改密码不记失败次数，但已经被锁的账号不该还能换密码
-     * @throws ApiException 400 新密码太短；401 令牌或旧密码不对；423 账号还在锁里
+     * @throws ApiException 400 新密码太短或旧密码不对；401 令牌不作数；423 账号还在锁里
      */
     public TokenService.IssuedToken change(String token, String oldPassword, String newPassword, String ip) {
         PasswordPolicy.requireAcceptable(newPassword);
@@ -65,7 +65,9 @@ public class PasswordService {
                 .orElseThrow(() -> ApiException.unauthorized("令牌无效或已过期"));
         throttle.checkNotLocked(account.email(), ip);
         if (!hasher.matches(oldPassword, account.passwordHash())) {
-            throw ApiException.unauthorized("旧密码不正确");
+            // 400 不是 401：401 在这一层只有一个意思——令牌不作数。旧密码打错时令牌是好的，
+            // 回 401 会让前端的"401 就清令牌回登录页"把人踢出去，等于打错一个字就掉线
+            throw ApiException.badRequest("旧密码不正确");
         }
         return tx.execute(status -> {
             accounts.updatePassword(accountId, hasher.hash(newPassword));

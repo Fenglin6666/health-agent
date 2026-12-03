@@ -42,7 +42,9 @@ const { email } = useAuth()
       · 转接 {{ stats.handoff ?? 0 }}
     </span>
 
-    <span class="who" :title="email">{{ email || '已登录' }}</span>
+    <RouterLink to="/me" class="who" :title="`${email || '已登录'} · 个人页`">
+      {{ email || '已登录' }}
+    </RouterLink>
 
     <button class="profile-btn" :class="{ on: drawerOpen }" title="患者档案与状态流" @click="emit('drawer')">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"

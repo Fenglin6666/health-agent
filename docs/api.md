@@ -68,7 +68,7 @@ curl -N -X POST localhost:8080/api/v1/sessions/$SID/messages \
 | `POST` | `/auth/login` | 邮箱 + 密码 → 令牌；密码错与邮箱不存在回同一个 401，连错 5 次锁 5 分钟（423） |
 | `POST` | `/auth/logout` | 带 `Authorization: Bearer`，删掉这枚令牌；之后 introspect 401 |
 | `POST` | `/auth/reset` | 邮箱 + `reset` 码 + 新密码 → `{"status":"reset"}`；此前签发的令牌全部作废 |
-| `POST` | `/auth/password` | 旧密码 + 新密码 → 新令牌（旧密码错 401，但不计入登录锁定） |
+| `POST` | `/auth/password` | 旧密码 + 新密码 → 新令牌（旧密码错回 **400**，不计入登录锁定；401 只表示令牌不作数） |
 | `GET` / `PUT` | `/me/address` | 我的收货信息，一账号一条；没填过 GET 回 404；手机号格式 `1[3-9]` 开头 11 位 |
 | `POST` | `/internal/auth/introspect` | 令牌 → `{"accountId","expiresAt","revoked"}`，**不含邮箱** |
 

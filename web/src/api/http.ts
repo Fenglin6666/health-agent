@@ -46,6 +46,13 @@ export class ApiError extends Error {
 type UnauthorizedHandler = () => void
 let onUnauthorized: UnauthorizedHandler = () => {}
 
+/**
+ * 账号服务（:8082）的基路径。它路由平铺在根上，不带 `/api/v1` 前缀。
+ *
+ * <p>开发期走 Vite 代理；线上要有一条同名反代把这条路径转给 8082。
+ */
+export const USER_BASE = import.meta.env.DEV ? '/user-api' : '/functions/v1/user'
+
 /** 注册"令牌不被承认"时的处理。只该在启动时注册一次。 */
 export function setUnauthorizedHandler(fn: UnauthorizedHandler): void {
   onUnauthorized = fn

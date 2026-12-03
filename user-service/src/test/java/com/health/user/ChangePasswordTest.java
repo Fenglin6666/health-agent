@@ -64,15 +64,20 @@ class ChangePasswordTest {
     }
 
     @Test
-    void aWrongOldPasswordIsUnauthorizedAndDoesNotLockLogin() {
+    void aWrongOldPasswordIsRejectedAndLeavesTheTokenAlone() {
         String email = "wrong-old@example.com";
         String token = api.registerAndGetToken(email, PASSWORD);
 
         for (int i = 0; i < 5; i++) {
-            assertThat(api.changePassword(token, "not my password", NEW_PASSWORD).getStatusCode())
-                    .isEqualTo(HttpStatus.UNAUTHORIZED);
+            var rejected = api.changePassword(token, "not my password", NEW_PASSWORD);
+            // 400 而不是 401：令牌本身是好的，错的只是表单里的一格。
+            // 回 401 的话前端的统一出口会把它当成"令牌失效"，输错一个字就被登出
+            assertThat(rejected.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+            assertThat(api.message(rejected)).contains("旧密码");
         }
 
+        // 旧密码被踢回来之后令牌还活着，人继续待在页面上
+        assertThat(api.introspect(token).getStatusCode()).isEqualTo(HttpStatus.OK);
         // 改密码时输错旧密码不是在猜密码，不该消耗登录的失败次数
         assertThat(api.login(email, PASSWORD).getStatusCode()).isEqualTo(HttpStatus.OK);
     }
