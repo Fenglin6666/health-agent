@@ -9,7 +9,7 @@
 | 前缀 | `/api/v1` |
 | 租户 | 请求头 `X-Tenant-Id`，缺省落 `default` 租户；只做格式校验（`[a-z0-9_-]{1,32}`），真正的身份认证还没做 |
 | 编码 | 请求与响应均 UTF-8 JSON；对话接口返回 `text/event-stream` |
-| 错误体 | `{"code":"10001","message":"...","retryable":false}`——404 为 `10001`，400 为 `10002` |
+| 错误体 | `{"code":"10001","message":"...","retryable":false}`——404 为 `10001`，400 为 `10002`；账号服务另有 401 `10003`、423 `10004`（锁住）、429 `10005`（发得太频），后两个 `retryable` 为 `true` |
 
 ---
 
@@ -54,6 +54,44 @@ curl -N -X POST localhost:8080/api/v1/sessions/$SID/messages \
 | `done` | 收尾 | `{"agent":...,"turn":...,"safety_issues":[...]}` |
 
 `safety_issues` 非空表示这一轮出口闸门改写过内容——前端会额外展示免责提示。连接兜底超时 30 秒，正常收尾走 `done`。
+
+---
+
+## 账号（user-service，:8082）
+
+前缀不是 `/api/v1`：账号服务是独立进程，路由平铺在根上。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `POST` | `/auth/code` | 发 6 位验证码，`purpose` 取 `register` / `reset`；回 `{"status":"sent"}`。60 秒内重发、或一小时内第 6 封 → 429 |
+| `POST` | `/auth/register` | 邮箱 + 验证码 + 密码 → `{"token","expiresAt"}`（注册即登录） |
+| `POST` | `/auth/login` | 邮箱 + 密码 → 令牌；密码错与邮箱不存在回同一个 401，连错 5 次锁 5 分钟（423） |
+| `POST` | `/auth/logout` | 带 `Authorization: Bearer`，删掉这枚令牌；之后 introspect 401 |
+| `POST` | `/auth/reset` | 邮箱 + `reset` 码 + 新密码 → `{"status":"reset"}`；此前签发的令牌全部作废 |
+| `POST` | `/auth/password` | 旧密码 + 新密码 → 新令牌（旧密码错 401，但不计入登录锁定） |
+| `GET` / `PUT` | `/me/address` | 我的收货信息，一账号一条；没填过 GET 回 404；手机号格式 `1[3-9]` 开头 11 位 |
+| `POST` | `/internal/auth/introspect` | 令牌 → `{"accountId","expiresAt","revoked"}`，**不含邮箱** |
+
+```bash
+curl -X POST localhost:8082/auth/code \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"me@example.com","purpose":"register"}'
+
+curl -X POST localhost:8082/auth/register \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"me@example.com","code":"123456","password":"at least 8 chars"}'
+
+curl -X POST localhost:8082/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"me@example.com","password":"at least 8 chars"}'
+
+curl -X PUT localhost:8082/me/address \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"recipient":"张三","phone":"13800001234","region":"四川省 成都市","detail":"天府大道 1 号"}'
+```
+
+本地 `HA_USER_MAIL_MODE=console`（默认）时验证码打在 user-service 窗口的日志里，不用真收信；要真发信见
+[运行](running.md#账号服务的发信配置)。令牌形如 `hat_xxx`，库里只存 `sha256`；`account_id` 唯一，所以新登录会让旧令牌在**下一轮** introspect 时变 401。错误体与主服务同一套三字段，401 的 `code` 是 `10003`。
 
 ---
 

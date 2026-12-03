@@ -20,29 +20,39 @@ docker compose --profile knowledge up -d            # 连 ES / Neo4j 一起起�
 
 独立实例跑在 3307，是为了不动本机 3306 上别的项目的库。默认账号 `ha` / `ha_local_dev`，库名 `health_agent`，建表脚本在 `health-agent/src/main/resources/db/mysql/`。
 
+账号服务用**另一个 schema** `health_user`（同一个 MySQL 实例，不共享表）。建库要 root，所以建表脚本用 root 跑一次：
+
+```bash
+docker exec -i ha-mysql mysql -uroot -pha_root_dev \
+  < user-service/src/main/resources/db/mysql/schema.sql
+```
+
+脚本里已经带了 `GRANT ALL ON health_user.* TO 'ha'@'%'`，应用账号不需要再单独授权。`docker compose up -d mysql` 首次初始化时会自动挂这个脚本（见 compose 里的 `docker-entrypoint-initdb.d`），已有数据卷的实例不会重跑——那就手工执行上面这一条。
+
 compose 里还有个 `redis` 服务，**当前没有任何代码用它**（`RedisAutoConfiguration` 在启动时就被排掉了）——留着是给后续缓存预留的位置，别以为起了它会生效。
 
 ## 二、一键启动
 
 ```bash
-mvn clean package -DskipTests   # 首次要打包出两个 jar
+mvn clean package -DskipTests   # 首次要打包出三个 jar
 ./start.bat                     # 逐项检查后拉起，最后自动开浏览器
 ./stop.bat                      # 按端口杀进程，不依赖进程树
 ```
 
-`start.bat` 干这九件事，任一步失败就停在那一步并说清原因——**不会带着半启动的状态往下走**：
+`start.bat` 干这十件事，任一步失败就停在那一步并说清原因——**不会带着半启动的状态往下走**：
 
 | # | 检查 | 失败时 |
 |---|---|---|
 | 1 | Java 可用（找 JDK 21） | 提示装 JDK 或加 PATH |
-| 2 | 两个 jar 存在 | 提示先 `mvn clean package -DskipTests` |
+| 2 | 三个 jar 存在 | 提示先 `mvn clean package -DskipTests` |
 | 3 | MySQL 3307 可连 | 明确说"核心服务拒绝在没有库时启动" |
-| 4 | 8080 / 8081 空闲 | 提示先跑 `stop.bat` |
+| 4 | 8080 / 8081 / 8082 空闲 | 提示先跑 `stop.bat` |
 | 5 | 有没有模型密钥 | **没有就自动进离线模式**，不报错 |
 | 6 | 起 llm-gateway，等 `/health` | 40s 超时，让你去看那个窗口的真实报错 |
-| 7 | 起主服务，等 `/api/v1/routing/stats` | 90s 超时，同上 |
-| 8 | 起知识服务 | venv 不存在就跳过（WARN） |
-| 9 | 起前端 + 开浏览器 | `node_modules` 不存在就跳过（WARN） |
+| 7 | 起 user-service，等 `/health` | 60s 超时；缺 `health_user` schema 也死在这一步 |
+| 8 | 起主服务，等 `/api/v1/routing/stats` | 90s 超时，同上 |
+| 9 | 起知识服务 | venv 不存在就跳过（WARN） |
+| 10 | 起前端 + 开浏览器 | `node_modules` 不存在就跳过（WARN） |
 
 每个服务一个独立窗口，日志就在各自窗口里滚。首次启动约 30 秒。
 
@@ -60,10 +70,13 @@ java -jar llm-gateway/target/llm-gateway-0.1.0-SNAPSHOT.jar --server.port=8081
 unset HA_LLM_BASE_URL HA_LLM_API_KEY
 java -jar health-agent/target/health-agent-0.1.0-SNAPSHOT.jar --server.port=8080
 
-# 3. 知识服务（可选）
+# 3. 账号服务（主服务认人要靠它）
+java -jar user-service/target/user-service-0.1.0-SNAPSHOT.jar --server.port=8082
+
+# 4. 知识服务（可选）
 cd knowledge-service && .venv/Scripts/python.exe -m uvicorn app.main:app --port 8001
 
-# 4. 前端（可选）
+# 5. 前端（可选）
 cd web && npm install && npm run dev
 ```
 
@@ -100,8 +113,31 @@ export HA_LLM_OFFLINE=true
 | `HA_AGENT_DEADLINE_MS` | `15000` | 单轮时间护栏，不是延迟 SLA |
 | `KNOWLEDGE_BASE_URL` | `http://localhost:8001` | 知识服务地址 |
 | `HA_EVAL_DATASET` | `eval/data/medical-agent-5000-questions.csv` | 抽样评测语料 |
+| `HA_USER_DB_URL` | `jdbc:mysql://localhost:3307/health_user...` | 账号服务的库（独立 schema） |
+| `HA_USER_PERSISTENCE_MODE` | `jdbc` | 账号服务改 `memory` 可不开库跑单测/调试 |
+| `HA_USER_MAIL_MODE` | `console` | 验证码打到日志；`memory` 只留在内存（单测）；`smtp` 真发信（需要下面两条） |
+| `HA_MAIL_FROM` | 空 | `smtp` 模式的发件邮箱，必须与 `spring.mail.username` 同一个地址 |
+| `HA_MAIL_PASSWORD` | 空 | QQ 邮箱的**授权码**（不是 QQ 密码） |
+| `HA_SMTP_HOST` / `HA_SMTP_PORT` | `smtp.qq.com` / `465` | 465 是 SSL；换 587 记得同时关掉 `mail.smtp.ssl.enable` |
 
 前缀是 `ha.llm` 而不是 `llm`：`LLM_API_KEY` 这种名字常被宿主环境注入，会被 relaxed binding 静默映射进来，覆盖掉配置文件。
+
+### 账号服务的发信配置
+
+默认 `console`：验证码打在 user-service 窗口的日志里，本地注册不用真收信。
+
+要真发信（给别人演示、验邮箱送达）就切到 QQ SMTP：
+
+```bash
+cp _launch/mail.txt.example _launch/mail.txt   # 填 HA_MAIL_FROM 与授权码
+```
+
+`run-user.bat` 会读这个文件；手工起 jar 的话把三个变量 `export` 出去即可。授权码在
+<https://mail.qq.com> → 设置 → 账号与安全 → 「开启 IMAP/SMTP 服务」处生成，**不是 QQ 密码**。
+
+`smtp` 模式缺 `HA_MAIL_FROM` 会**启动即失败**——不然第一封验证码要到运行时才炸，而报错看起来像"发信服务挂了"。
+
+发件人是个人邮箱，进垃圾箱的概率不低。上线前必须换成有域名与 SPF/DKIM 的通道，只改 `MailGateway` 这一个实现。
 
 单个 agent 的步数上限在 yml 里按能力覆盖（manager 1 / doctor 6 / pharma 4 / report 4 / care 3）——路由只做一次分类，不需要循环；问诊要给"检索 → 看结果 → 再检索 → 回答"留余量。
 
@@ -123,5 +159,6 @@ export HA_LLM_OFFLINE=true
 | web（Vite） | 5173 | 打开首页即可 |
 | health-agent | 8080 | `/api/v1/routing/stats` |
 | llm-gateway | 8081 | `/health` |
+| user-service | 8082 | `/health` |
 | knowledge-service | 8001 | `/health` |
 | MySQL | 3307 | TCP 可连 |
